@@ -59,7 +59,11 @@ func main() {
 		cfg.Base = b
 	}
 
-	var keys keychain.Store = keychain.System{}
+	// The OS secret store; on Windows, a DPAPI-sealed file in nemd's config dir when the Credential
+	// Manager refuses the key.
+	keys := keychain.Default(func(account string) (string, error) {
+		return config.StateFile(keychain.FileStem(account), ".dpapi")
+	})
 	save := daemon.Saver(func(c *config.Config) error { return c.Save() })
 	if *ephemeral {
 		keys = keychain.NewMemory()

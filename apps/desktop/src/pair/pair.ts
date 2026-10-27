@@ -46,7 +46,7 @@ form.addEventListener('submit', async (e) => {
       say(t('pair.ok'), 'good')
       return
     }
-    say(explain(r.error || ''), 'bad')
+    say(explain(r.error || '') + (r.detail ? ` (${r.detail})` : ''), 'bad')
   }
   catch {
     say(explain('disconnected'), 'bad')

@@ -13,6 +13,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -141,6 +142,14 @@ func (d *Daemon) emit(event string, data any) {
 }
 
 func (d *Daemon) ua() string { return api.UserAgent(d.version) }
+
+// keychainRefused: the OS secret store said no while storing or removing the key. The OS's reason goes to nemd.log
+// and back to the shell (the pair window shows it) — it is the store's error text, never the key. Reads aren't logged
+// here: status already carries a read error, and a broken store would repeat it on every call.
+func keychainRefused(what string, err error) *ipc.Error {
+	log.Printf("nemd: keychain: couldn't %s: %v", what, err)
+	return ipc.Errorf("keychain_unavailable", "%v", err)
+}
 
 // key returns the stored device key for the current site ("" = not paired).
 func (d *Daemon) key(base string) (string, error) {
@@ -675,7 +684,7 @@ func (d *Daemon) pair(ctx context.Context, token, base, device, companion, keyUU
 		return nil, d.apiErr(err)
 	}
 	if err := d.keys.Set(config.Account(cfg.Base), token); err != nil {
-		return nil, ipc.Errorf("keychain_unavailable", "%v", err)
+		return nil, keychainRefused("store the key", err)
 	}
 	switch {
 	case companion != "":
@@ -713,7 +722,7 @@ func (d *Daemon) unpair(_ context.Context) (any, error) {
 	cfg := *d.cfg
 	d.mu.Unlock()
 	if err := d.keys.Delete(config.Account(base)); err != nil && !errors.Is(err, keychain.ErrNotFound) {
-		return nil, ipc.Errorf("keychain_unavailable", "%v", err)
+		return nil, keychainRefused("remove the key", err)
 	}
 	cfg.KeyUUID = ""
 	cfg.DeskRoot, cfg.DeskCompanion = "", "" // signed out: the folder stops syncing, its files stay

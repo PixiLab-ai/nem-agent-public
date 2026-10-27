@@ -11,7 +11,7 @@ export interface PairWindowOptions {
   page: string
   base: string
   /** checks and stores the key; resolves with an error code the page can explain */
-  pair: (token: string) => Promise<{ ok: true } | { ok: false, error: string }>
+  pair: (token: string) => Promise<{ ok: true } | { ok: false, error: string, detail?: string }>
   onPaired: () => void
   lang: Lang
   t: T

@@ -35,6 +35,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -104,6 +105,13 @@ type Engine struct {
 	putBack   bool      // the human said no: those files come back from her desk
 	waiting   []string  // the deletes waiting for that answer
 	lastSent  time.Time // the last progress report
+
+	// the folder's watch (watch.go): fw and its bookkeeping belong to Run's goroutine
+	deb      *debouncer
+	fw       fsWatch
+	fwLost   atomic.Bool // the watch stopped: it's started again after the next pass
+	fwFailed time.Time   // the OS refused a watch then: asked again after watchRetry
+	fwLogged bool
 }
 
 // errStop — the engine stops for good (until it's started again): a refused key, the companion gone.
@@ -127,7 +135,7 @@ func New(o Options) *Engine {
 	if o.Report == nil {
 		o.Report = func(Status) {}
 	}
-	return &Engine{o: o, s: o.State, pace: newPacer(o.Rate, o.Burst), poke: make(chan struct{}, 1)}
+	return &Engine{o: o, s: o.State, pace: newPacer(o.Rate, o.Burst), poke: make(chan struct{}, 1), deb: newDebouncer()}
 }
 
 // Poke asks for a pass now (her desk changed: a frame on the chat socket).
@@ -170,8 +178,10 @@ func (e *Engine) report(st Status) {
 	}
 }
 
-// Run keeps passing until ctx ends or the engine has to stop.
+// Run keeps passing until ctx ends or the engine has to stop. Between passes, the folder's watch
+// starts one as soon as the human changes something in it (watch.go).
 func (e *Engine) Run(ctx context.Context) {
+	defer e.unwatch()
 	backoff := 5 * time.Second
 	for ctx.Err() == nil {
 		err := e.pass(ctx)
@@ -181,10 +191,12 @@ func (e *Engine) Run(ctx context.Context) {
 		case err == nil:
 			backoff = 5 * time.Second
 			wait = e.o.Interval()
+			e.watch()
 		case errors.As(err, &stop):
 			e.report(Status{State: "stopped", Detail: stop.code})
 			return
 		case errors.Is(err, errPaused):
+			e.unwatch()
 			e.report(Status{State: "paused", Detail: "folder_missing"})
 			wait = time.Minute
 		case ctx.Err() != nil:
@@ -196,11 +208,10 @@ func (e *Engine) Run(ctx context.Context) {
 				backoff *= 2
 			}
 		}
-		select {
-		case <-ctx.Done():
+		// a change in the folder cuts the wait short only after a pass that went through: never
+		// the backoff after an error, nor while the folder is missing
+		if !e.sleep(ctx, wait, err == nil) {
 			return
-		case <-e.poke:
-		case <-time.After(wait):
 		}
 	}
 }

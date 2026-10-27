@@ -457,6 +457,9 @@ function pairWindow() {
         return { ok: true }
       }
       catch (e) {
+        if (e instanceof NemdError && e.code === 'keychain_unavailable') {
+          return { ok: false, error: e.code, detail: e.message } // the OS store's own reason, never the key
+        }
         return { ok: false, error: e instanceof NemdError ? e.code : 'network' }
       }
     },
