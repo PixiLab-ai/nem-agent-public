@@ -2,6 +2,18 @@
 
 All notable changes to the Nemini desktop app. Versions follow [semver](https://semver.org).
 
+## 0.1.0-alpha.5 — 2026-10-27
+
+- **Pairing on Windows computers that won't keep the key.** Some Windows computers refuse to store
+  it, for example when Windows' saved-credentials store is full; pairing then failed with "the
+  system keychain isn't available". The app now keeps the key encrypted for your Windows account
+  instead, and pairs. If a computer still refuses, the message says so in plain words, with
+  Windows' own reason after it.
+- **What you change in the folder reaches their desktop within seconds** on Windows and Linux: the
+  app notices a saved, added, renamed or deleted file about two seconds after you're done with it,
+  instead of at its next round (up to a minute or two when you're away). On macOS the folder is
+  still checked in rounds, as before.
+
 ## 0.1.0-alpha.4 — 2026-10-22
 
 - **Keep the pet above other windows, or not:** a new setting in Settings → On this computer (on by
