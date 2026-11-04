@@ -1,4 +1,4 @@
-// The Nemini pet's sprites — 18 species, 16×16, one palette, a blink frame each. A copy of the
+// The Nemini pet's sprites — 24 species (the eighteen + the hatchery's six), 16×16, one palette, a blink frame each. A copy of the
 // Nemini web client's src/lib/petSprites.ts (hand-authored pixel art); keep the two in step.
 // '.' = transparent; every other char is a palette key. K = the 1px outline, light from top-left.
 export const PET_PALETTE: Record<string, string> = {
@@ -38,8 +38,11 @@ export const PET_PALETTE: Record<string, string> = {
   'l': '#b8b0e6'
 }
 
-export type PetSpecies = 'fox' | 'duck' | 'cat' | 'rabbit' | 'owl' | 'penguin' | 'turtle' | 'snail' | 'dragon' | 'octopus' | 'axolotl' | 'ghost' | 'robot' | 'blob' | 'cactus' | 'mushroom' | 'capybara' | 'moth'
+export type PetSpecies = 'fox' | 'duck' | 'cat' | 'rabbit' | 'owl' | 'penguin' | 'turtle' | 'snail' | 'dragon' | 'octopus' | 'axolotl' | 'ghost' | 'robot' | 'blob' | 'cactus' | 'mushroom' | 'capybara' | 'moth' | 'hedgehog' | 'frog' | 'jellyfish' | 'bee' | 'sheep' | 'whale'
 export const PET_SPECIES: PetSpecies[] = ['fox', 'duck', 'cat', 'rabbit', 'owl', 'penguin', 'turtle', 'snail', 'dragon', 'octopus', 'axolotl', 'ghost', 'robot', 'blob', 'cactus', 'mushroom', 'capybara', 'moth']
+// The hatchery's own six (pets.nemini.ai, 2026-11-04): never in a chat's own roll — a chat shows one only when its
+// human brings it from their hatchery.
+export const HATCHERY_SPECIES: PetSpecies[] = ['hedgehog', 'frog', 'jellyfish', 'bee', 'sheep', 'whale']
 
 /** 16 rows of 16 chars, the idle frame. */
 export const PET_SPRITES: Record<PetSpecies, string[]> = {
@@ -367,6 +370,114 @@ export const PET_SPRITES: Record<PetSpecies, string[]> = {
     '.......KKK......',
     '................',
   ],
+  hedgehog: [
+    '................',
+    '................',
+    '...K.K.KK.K.K...',
+    '..KDKDKDDKDKDK..',
+    '.KDDDDDDDDDDDDK.',
+    'KDDdDDDDDDDDdDDK',
+    'KDDDDFFFFFFDDDDK',
+    'KDDDFFFFFFFFDDDK',
+    'KDDFFKFFFFKFFDDK',
+    'KDDFFFFFFFFFFDDK',
+    '.KDFIFFKKFFIFDK.',
+    '..KDFFFFFFFFDK..',
+    '...KKKKKKKKKK...',
+    '....Kd....dK....',
+    '................',
+    '................',
+  ],
+  frog: [
+    '................',
+    '................',
+    '..KKK......KKK..',
+    '.KVVVK....KVVVK.',
+    '.KVKVKKKKKKVKVK.',
+    'KVVVVVVVVVVVVVVK',
+    'KVVVVVVVVVVVVVVK',
+    'KVIKVVVVVVVVKIVK',
+    'KVVVKKKKKKKKVVVK',
+    'KVVXXXXXXXXXXVVK',
+    '.KVXXXXXXXXXXVK.',
+    'KVVKXXXXXXXXKVVK',
+    'KKK.KKKKKKKK.KKK',
+    '................',
+    '................',
+    '................',
+  ],
+  jellyfish: [
+    '................',
+    '.....KKKKKK.....',
+    '...KKPPPPPPKK...',
+    '..KPRRPPPPRRPK..',
+    '.KPRPPPPPPPPRPK.',
+    '.KPPKPPPPPPKPPK.',
+    '.KPIPPPKKPPPIPK.',
+    'KPpPpPpPPpPpPpPK',
+    '.KKpKKpKKpKKpKK.',
+    '...P..R..R..P...',
+    '...R..P..P..R...',
+    '..R..P....P..R..',
+    '..P..R....R..P..',
+    '...P........P...',
+    '................',
+    '................',
+  ],
+  bee: [
+    '................',
+    '.KKK........KKK.',
+    'KCCCK......KCCCK',
+    'KCWCK.KKKK.KCWCK',
+    '.KCKKYYYYYYKKCK.',
+    '..KYYYYYYYYYYK..',
+    '.KYYKYYYYYYKYYK.',
+    '.KYIYYYKKYYYIYK.',
+    '.KKKKKKKKKKKKKK.',
+    '.KYYYYYYYYYYYYK.',
+    '.KKKKKKKKKKKKKK.',
+    '..KyyyyYYyyyyK..',
+    '...KKKKKKKKKK...',
+    '................',
+    '................',
+    '................',
+  ],
+  sheep: [
+    '................',
+    '....KK.KK.KK....',
+    '..KKWWKWWKWWKK..',
+    '.KWWWWWWWWWWWWK.',
+    'KWWWWWFFFFWWWWWK',
+    'KFFKWFFFFFFWKFFK',
+    '.KKWFFKFFKFFWKK.',
+    'KWWWFIFFFFIFWWWK',
+    'KWWWFFFKKFFFWWWK',
+    'KWWWWWFFFFWWWWWK',
+    '.KWWWWWWWWWWWWK.',
+    '.KWHWWWHHWWWHWK.',
+    '..KKKKKKKKKKKK..',
+    '...KgK....KgK...',
+    '................',
+    '................',
+  ],
+  whale: [
+    '................',
+    '....C..C........',
+    '.....CC.........',
+    '......C.....KKK.',
+    '....KKKKKK..KBBK',
+    '..KKBBBBBBKKKBK.',
+    '.KBBCBBBBBBBBBK.',
+    'KBBCBBBBBBBBBK..',
+    'KBKBBBBBBBBBBK..',
+    'KBBBBBBBBBBBbK..',
+    'KIBBWWWWWWWbbK..',
+    '.KBWWWWWWWWbK...',
+    '..KKWWWWWWKK....',
+    '....KKKKKK......',
+    '................',
+    '................',
+  ],
 }
 
 /** The blink: cells [x, y, char] that change on the idle frame ('.' = transparent). */
@@ -389,6 +500,12 @@ export const PET_BLINK: Record<PetSpecies, [number, number, string][]> = {
   mushroom: [[6, 9, 'F'], [9, 9, 'F'], [6, 10, 'K'], [9, 10, 'K']],
   capybara: [[4, 5, 'D'], [11, 5, 'D'], [4, 6, 'K'], [11, 6, 'K']],
   moth: [[7, 5, 'G'], [9, 5, 'G']],
+  hedgehog: [[5, 8, 'F'], [10, 8, 'F'], [5, 9, 'K'], [10, 9, 'K']],
+  frog: [[3, 4, 'V'], [12, 4, 'V'], [3, 5, 'K'], [12, 5, 'K']],
+  jellyfish: [[4, 5, 'P'], [11, 5, 'P'], [4, 6, 'K'], [11, 6, 'K']],
+  bee: [[4, 6, 'Y'], [11, 6, 'Y'], [4, 7, 'K'], [11, 7, 'K']],
+  sheep: [[6, 6, 'F'], [9, 6, 'F'], [6, 7, 'K'], [9, 7, 'K']],
+  whale: [[2, 8, 'B'], [2, 9, 'K']],
 }
 
 /** The egg, for the hatch moment. */
