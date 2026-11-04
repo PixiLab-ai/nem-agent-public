@@ -2,6 +2,12 @@
 
 All notable changes to the Nemini desktop app. Versions follow [semver](https://semver.org).
 
+## 0.1.0-alpha.6 — 2026-11-04
+
+- **Six new pets can live on your desktop:** a hedgehog, a frog, a jellyfish, a bee, a whale and a
+  sheep. They hatch at pets.nemini.ai; one you bring to live in a chat now shows up as itself on
+  your desktop, instead of an egg.
+
 ## 0.1.0-alpha.5 — 2026-10-27
 
 - **Pairing on Windows computers that won't keep the key.** Some Windows computers refuse to store
