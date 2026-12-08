@@ -2,6 +2,32 @@
 
 All notable changes to the Nemini desktop app. Versions follow [semver](https://semver.org).
 
+## 0.1.0-alpha.7 — 2026-12-08
+
+- **The folder no longer fills with "conflict" copies of their pictures.** A picture, a song or a
+  video that was already in the folder could be taken for a different file and kept a second time
+  as "… (conflict from …)", and each of those copies then went up to their desktop as a new file,
+  with a description written for it. It happened to every picture when the folder was linked
+  again, and when a first download was cut short. The app now compares what is in the folder with
+  their own file itself: the same file is simply kept, once.
+- **A real difference stays on your computer.** When a file in the folder truly differs from
+  theirs and the two were never in step, theirs takes its place and yours is kept beside it as a
+  conflict copy — in the folder only. It goes to their desktop if you rename or change it. One of
+  their own files (personality, avatar…) gets no copy: your version goes to the app's local trash.
+- **Rename or move the folder.** Stop the sync, rename or move the folder, choose it again: the
+  app picks up where it was, and nothing is downloaded or compared again.
+- **The app keeps its place more often** during a long download, and when it is closed in the
+  middle of one, so the next start doesn't begin again.
+- **Choose the app's language** in Settings → On this computer: your system's, or English, French,
+  German, Chinese, Spanish or Japanese — for the app and for Nemini in its window. Nemini
+  restarts to change it.
+- **Eight more pets can live on your desktop:** the hatchery's hybrids — foxowl, jellyboo,
+  woolshroom, dragonbee, mothcat, duckwhale, robosnail and capyfrog. One you bring to live in a
+  chat shows up as itself, instead of an egg.
+
+Conflict copies an earlier version left behind are ordinary files: you can delete the ones you
+don't want, in the folder or on their desktop (search for "(conflict from").
+
 ## 0.1.0-alpha.6 — 2026-11-04
 
 - **Six new pets can live on your desktop:** a hedgehog, a frog, a jellyfish, a bee, a whale and a
