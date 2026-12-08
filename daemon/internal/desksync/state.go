@@ -61,8 +61,17 @@ func LoadState(file, companion, root string) (*State, error) {
 		return nil, err
 	}
 	var s State
-	if err := json.Unmarshal(raw, &s); err != nil || s.Version != stateVersion || s.Companion != companion || s.Root != root {
+	if err := json.Unmarshal(raw, &s); err != nil || s.Version != stateVersion || s.Companion != companion {
 		return fresh, nil
+	}
+	if s.Root != root {
+		// was: any other folder starts fresh. A folder the human renamed or moved is still the same
+		// folder: the old place is gone and the new one carries this companion's marker — the State
+		// follows it, so nothing in it is downloaded or compared again (0.1.0-alpha.7)
+		if !movedHere(s.Root, root, companion) {
+			return fresh, nil
+		}
+		s.Root = root
 	}
 	if s.Entries == nil {
 		s.Entries = map[string]*Entry{}
@@ -75,6 +84,19 @@ func LoadState(file, companion, root string) (*State, error) {
 	}
 	s.file = file
 	return &s, nil
+}
+
+// movedHere — the folder the State knew (old) is gone, and root is a folder marked for this
+// companion: the same folder under another name or in another place.
+func movedHere(old, root, companion string) bool {
+	if old == "" {
+		return false
+	}
+	if _, err := os.Stat(old); !errors.Is(err, os.ErrNotExist) {
+		return false // still there (or unreadable): two folders, not one that moved
+	}
+	m, err := ReadMarker(root)
+	return err == nil && m.Companion == companion
 }
 
 // Save writes the state atomically, readable by this user only.

@@ -9,6 +9,12 @@ package desksync
 //   - her deletes go to a local trash; an edit made here beats her delete and goes up again
 //   - both changed → her version keeps the path, the folder's is kept beside it as a conflict copy
 //     (and goes up as a new file)
+//   - a file already in the folder that the State can't vouch for (a folder linked again, a first
+//     download that was cut short) is compared with her version AS IT DOWNLOADS, never with the
+//     row's sha alone: a picture the CDN re-compresses and a blob kept by reference never match
+//     their sha, and every one of them became a conflict copy that then went up (0.1.0-alpha.7).
+//     The same bytes → the file is adopted as it is. Other bytes with no agreed base → a conflict
+//     copy that stays in the folder only
 //   - her system files (personality, lessons, privacy, the avatar and its faces) come down but
 //     never go up: a change made to one here is undone
 //   - deletes from the folder go up with origin "sync" (never the human's own hand: a locked file
@@ -26,6 +32,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"mime"
 	"net/http"
 	"os"
@@ -54,6 +61,7 @@ const (
 	massDeleteShare = 0.10
 	pageSize        = 500
 	retryPerPass    = 20 // her files that didn't come down, tried again each pass
+	saveEvery       = 3 * time.Second
 )
 
 // Remote is what the engine needs of the site: api.Client, or a fake desk in tests.
@@ -105,6 +113,7 @@ type Engine struct {
 	putBack   bool      // the human said no: those files come back from her desk
 	waiting   []string  // the deletes waiting for that answer
 	lastSent  time.Time // the last progress report
+	saved     time.Time // the State's last save in the middle of a pass (saveSoon)
 
 	// the folder's watch (watch.go): fw and its bookkeeping belong to Run's goroutine
 	deb      *debouncer
@@ -228,10 +237,17 @@ func errCode(err error) string {
 }
 
 // pass is one round: the folder is there, her changes come down, the human's go up.
-func (e *Engine) pass(ctx context.Context) error {
+func (e *Engine) pass(ctx context.Context) (err error) {
 	if err := e.checkRoot(); err != nil {
 		return err
 	}
+	// a pass that stops early (the network, the app quitting) still keeps what it learned: a file
+	// that came down without its entry saved would look like the human's own at the next start
+	defer func() {
+		if err != nil {
+			_ = e.s.Save()
+		}
+	}()
 	if !e.s.Ready {
 		if err := e.coldStart(ctx); err != nil {
 			return err
@@ -360,6 +376,7 @@ func (e *Engine) coldStart(ctx context.Context) error {
 		if err := e.materialize(ctx, f); err != nil {
 			return err
 		}
+		e.saveSoon()
 		if f.Kind != "dir" {
 			done++
 			e.report(Status{State: "downloading", Done: done, Total: total})
@@ -386,24 +403,108 @@ func (e *Engine) materialize(ctx context.Context, f api.DeskFile) error {
 		return nil
 	}
 	if info, err := os.Lstat(local); err == nil && info.Mode().IsRegular() {
+		// a first download taken up again: what already came down and hasn't changed since stays
+		if base := e.s.Entries[f.Path]; base != nil && base.Missing == "" && base.SHA == f.SHA256 && e.unchanged(local, base) {
+			base.UUID, base.Rev, base.Meta, base.URL, base.Locked = f.UUID, f.Rev, f.Meta, f.URL, f.Locked
+			base.Protected = f.Protected || isProtected(f.Path)
+			return nil
+		}
 		if sum, err := fileSHA(local); err == nil && !f.ByReference() && sum == f.SHA256 {
 			return e.agree(f, local, sum)
 		}
-		if err := e.conflictCopy(local); err != nil {
-			return err
-		}
+		// was (until 0.1.0-alpha.7): conflictCopy(local), then fetchInto — every blob whose bytes
+		// can't equal its sha became a conflict copy
+		return e.settle(ctx, f, local, false)
 	}
 	return e.fetchInto(ctx, f, local)
 }
 
+// settle — a file is already at local and the State can't say it is her version (no entry for
+// it, or it changed since they agreed). Her version comes down beside it first, and the two are
+// compared byte for byte: the same → the file is adopted as it is; other bytes → her version
+// takes the path and the folder's is kept as a conflict copy. based: the two sides had agreed on
+// this path before (a real edit on both sides: the copy goes up, as ever); without a base the
+// copy stays in the folder only — nothing says the human meant it for her desk, and a folder
+// linked again must never flood it. Her own system files get no copy at all: the folder's
+// version goes to the local trash (a copy would go up as a new file).
+func (e *Engine) settle(ctx context.Context, f api.DeskFile, local string, based bool) error {
+	tmp, row, sum, err := e.download(ctx, f, local)
+	if err != nil || tmp == "" {
+		return err
+	}
+	if have, herr := fileSHA(local); herr == nil && have == sum {
+		_ = os.Remove(tmp)
+		return e.agree(row, local, sum)
+	}
+	if isProtected(f.Path) || f.Protected {
+		if err := e.toTrash(local, f.Path); err != nil {
+			_ = os.Remove(tmp)
+			return err
+		}
+		log.Printf("nemd: desk: %s is theirs alone: the folder's version went to the local trash", f.Path)
+		return e.place(row, tmp, local, sum)
+	}
+	copyAt, err := e.conflictCopy(local)
+	if err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	why := "both sides changed it"
+	if !based {
+		why = "it was in the folder already, with other bytes than theirs"
+		// stays here: refused until the human changes or renames it (pushFile reads LocalOnly)
+		if info, serr := os.Stat(copyAt); serr == nil {
+			if rel, rerr := filepath.Rel(e.o.Root, copyAt); rerr == nil {
+				e.s.LocalOnly["/"+filepath.ToSlash(rel)] = fmt.Sprintf("%d:%d", info.Size(), info.ModTime().UnixNano())
+			}
+		}
+	}
+	log.Printf("nemd: desk: conflict copy for %s (%s): the folder's version is kept as %q", f.Path, why, filepath.Base(copyAt))
+	return e.place(row, tmp, local, sum)
+}
+
+// saveSoon keeps the State on disk while a long download runs: at most every few seconds.
+func (e *Engine) saveSoon() {
+	if time.Since(e.saved) < saveEvery {
+		return
+	}
+	e.saved = time.Now()
+	_ = e.s.Save()
+}
+
 // fetchInto downloads her version of f into local (atomically: a temp file renamed over it).
 func (e *Engine) fetchInto(ctx context.Context, f api.DeskFile, local string) error {
-	if err := os.MkdirAll(filepath.Dir(local), 0o755); err != nil {
+	tmp, row, sum, err := e.download(ctx, f, local)
+	if err != nil || tmp == "" {
 		return err
+	}
+	return e.place(row, tmp, local, sum)
+}
+
+// place puts a downloaded temp file at local and records that the two sides agree.
+func (e *Engine) place(f api.DeskFile, tmp, local, sum string) error {
+	if err := os.Rename(tmp, local); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	_ = os.Chmod(local, 0o644) // a temp file is the user's only: a file in the folder is like any other
+	if !f.UpdatedAt.IsZero() {
+		_ = os.Chtimes(local, time.Now(), f.UpdatedAt)
+	}
+	return e.agree(f, local, sum)
+}
+
+// download brings her version of f into a temp file beside local: its name, the row as read (a
+// text's comes with its body) and the bytes' sha. An empty name with no error: there is nothing
+// to place — she deleted it meanwhile, or it couldn't come down (the entry then says why, as
+// Missing, and it is tried again).
+func (e *Engine) download(ctx context.Context, f api.DeskFile, local string) (name string, row api.DeskFile, sum string, err error) {
+	if err := os.MkdirAll(filepath.Dir(local), 0o755); err != nil {
+		return "", f, "", err
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(local), tmpPrefix+"*")
 	if err != nil {
-		return err
+		return "", f, "", err
 	}
 	keep := false
 	defer func() {
@@ -412,7 +513,6 @@ func (e *Engine) fetchInto(ctx context.Context, f api.DeskFile, local string) er
 			os.Remove(tmp.Name())
 		}
 	}()
-	var sum string
 	transformed := false
 	switch f.Kind {
 	case "text":
@@ -424,19 +524,19 @@ func (e *Engine) fetchInto(ctx context.Context, f api.DeskFile, local string) er
 		}); err != nil {
 			var ae *api.Error
 			if errors.As(err, &ae) && ae.Status == http.StatusNotFound {
-				return nil // gone meanwhile: the next pull says so
+				return "", f, "", nil // gone meanwhile: the next pull says so
 			}
-			return err
+			return "", f, "", err
 		}
 		f = *row
 		if _, err := tmp.WriteString(body); err != nil {
-			return err
+			return "", f, "", err
 		}
 		sum = shaHex([]byte(body))
 	case "blob":
 		if f.URL == "" || e.o.Fetch == nil {
 			e.s.Entries[f.Path] = &Entry{UUID: f.UUID, Kind: f.Kind, Rev: f.Rev, SHA: f.SHA256, URL: f.URL, Mime: f.Mime, Missing: "no_url"}
-			return nil
+			return "", f, "", nil
 		}
 		s, _, err := e.o.Fetch(ctx, f.URL, blobMax, tmp)
 		if err == nil && !f.ByReference() && s != f.SHA256 {
@@ -458,30 +558,23 @@ func (e *Engine) fetchInto(ctx context.Context, f api.DeskFile, local string) er
 				why = "checksum"
 			}
 			if ctx.Err() != nil {
-				return ctx.Err()
+				return "", f, "", ctx.Err()
 			}
 			e.s.Entries[f.Path] = &Entry{UUID: f.UUID, Kind: f.Kind, Rev: f.Rev, SHA: f.SHA256, URL: f.URL, Mime: f.Mime, Missing: why}
-			return nil
+			return "", f, "", nil
 		}
 		sum = s
 	default:
-		return nil
+		return "", f, "", nil
 	}
 	if err := tmp.Sync(); err != nil {
-		return err
+		return "", f, "", err
 	}
 	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp.Name(), local); err != nil {
-		return err
+		return "", f, "", err
 	}
 	keep = true
-	_ = os.Chmod(local, 0o644) // a temp file is the user's only: a file in the folder is like any other
-	if !f.UpdatedAt.IsZero() {
-		_ = os.Chtimes(local, time.Now(), f.UpdatedAt)
-	}
-	return e.agree(f, local, sum)
+	return tmp.Name(), f, sum, nil
 }
 
 // retryMissing tries again, a few per pass, her files that didn't come down (a network blip, the
@@ -498,10 +591,21 @@ func (e *Engine) retryMissing(ctx context.Context) error {
 		}
 		n++
 		local, ok := e.localPath(p)
-		if !ok || exists(local) {
-			continue // something is there now: the scan looks at it
+		if !ok {
+			continue
 		}
 		f := api.DeskFile{UUID: en.UUID, Path: p, Kind: en.Kind, Rev: en.Rev, SHA256: en.SHA, URL: en.URL, Mime: en.Mime, Meta: en.Meta, Protected: en.Protected, Locked: en.Locked}
+		if info, serr := os.Lstat(local); serr == nil {
+			// was: skipped ("the scan looks at it") — but the scan never sends a path whose entry
+			// is Missing, so a file standing here stayed unsettled for ever
+			if !info.Mode().IsRegular() {
+				continue
+			}
+			if err := e.settle(ctx, f, local, false); err != nil {
+				return err
+			}
+			continue
+		}
 		if err := e.fetchInto(ctx, f, local); err != nil {
 			return err
 		}
@@ -562,6 +666,7 @@ func (e *Engine) pull(ctx context.Context) error {
 			if it.Seq > e.s.Cursor {
 				e.s.Cursor = it.Seq
 			}
+			e.saveSoon()
 		}
 		if page.NextSince > e.s.Cursor {
 			e.s.Cursor = page.NextSince
@@ -651,9 +756,8 @@ func (e *Engine) applyRemote(ctx context.Context, it api.DeskFile, uuids map[str
 		if sum, err := fileSHA(local); err == nil && !it.ByReference() && sum == it.SHA256 {
 			return e.agree(it, local, sum) // the same change on both sides
 		}
-		if err := e.conflictCopy(local); err != nil {
-			return err
-		}
+		// was (until 0.1.0-alpha.7): conflictCopy(local), then fetchInto
+		return e.settle(ctx, it, local, base != nil && base.Missing == "")
 	}
 	return e.fetchInto(ctx, it, local)
 }
@@ -1075,8 +1179,9 @@ func (e *Engine) unchanged(local string, en *Entry) bool {
 	return true
 }
 
-// conflictCopy moves the folder's version aside, beside it: it goes up as a new file.
-func (e *Engine) conflictCopy(local string) error {
+// conflictCopy moves the folder's version aside, beside it, and says where (settle decides whether
+// it goes up as a new file).
+func (e *Engine) conflictCopy(local string) (string, error) {
 	dir, name := filepath.Split(local)
 	ext := path.Ext(name)
 	stem := strings.TrimSuffix(name, ext)
@@ -1089,7 +1194,7 @@ func (e *Engine) conflictCopy(local string) error {
 	for i := 2; exists(to); i++ {
 		to = filepath.Join(dir, fmt.Sprintf("%s %d%s", base, i, ext))
 	}
-	return os.Rename(local, to)
+	return to, os.Rename(local, to)
 }
 
 // toTrash keeps a file she deleted in the local trash (30 days), out of the folder.

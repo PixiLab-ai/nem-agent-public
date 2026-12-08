@@ -299,3 +299,8 @@ func (d *fakeDesk) fetch(_ context.Context, url string, max int64, into *os.File
 	n, err := io.Copy(into, strings.NewReader(string(data)))
 	return hexSHA(data), n, err
 }
+
+// byRef — the entry's sha is its URL's (a blob kept by reference), as the desk has it.
+func (en *Entry) byRef(_ *fakeDesk) bool {
+	return en != nil && en.URL != "" && hexSHA([]byte(en.URL)) == en.SHA
+}
