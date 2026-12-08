@@ -27,7 +27,7 @@ import { type Presence, PresenceWatch } from './presence'
 import { loadSettings, saveSettings, type Settings } from './settings'
 import { AppTray } from './tray'
 import { startUpdates, type Updates } from './updater'
-import { type Lang, pickLang, type T, translator } from '../shared/i18n'
+import { type Lang, pickLang, savedLang, SITE_LOCALES, type T, translator } from '../shared/i18n'
 
 const VERSION = app.getVersion()
 const argv = process.argv.slice(1)
@@ -238,6 +238,8 @@ function prefsState(): PrefsState {
     companion: status?.companion ? companionName() : '',
     pet: settings.petVisible,
     petOnTop: settings.petOnTop !== false,
+    lang: settings.lang || '',
+    systemLang: app.getLocale(),
     autostart: !DEMO && safeAutostartEnabled(),
     autostartAvailable: !DEMO,
     desk: status?.desk_root ? { root: status.desk_root, name: deskName, sync: status.desk || null } : null,
@@ -258,6 +260,7 @@ function openPrefs() {
       state: prefsState,
       setPet: (on) => { settings.petVisible = on; saveSettings(settings); refresh() },
       setPetOnTop,
+      setLang,
       setAutostart: (on) => {
         try {
           setAutostart(on)
@@ -371,6 +374,18 @@ function makeOverlay(): Overlay {
   })
 }
 
+/** The app's language (the settings): '' = the system's. The tray, the menus, every window and the site's own
+ * pages take their words when they are made, so a change restarts the app — said beside the list. */
+function setLang(v: string) {
+  const next = savedLang(v)
+  if (next === settings.lang) return
+  settings.lang = next
+  saveSettings(settings)
+  if ((next || pickLang(app.getLocale())) === lang) return // the same words as now: nothing to restart for
+  app.relaunch()
+  app.quit()
+}
+
 /** The pet above every window, or not (the settings). Linux takes a new window for it (overlay.ts): it gets the pet and the Peek eyes again once loaded. */
 function setPetOnTop(on: boolean) {
   settings.petOnTop = on
@@ -401,6 +416,9 @@ function showMain() {
     const site = base()
     main = createMainWindow({
       base: site,
+      // always said: the site remembers the last language it was opened in, so "the system's" must name it too
+      // (seen 2026-12-08: back from French to the system's, the window stayed French)
+      locale: SITE_LOCALES[lang],
       userAgentTag: `NeminiDesktop/${VERSION}`,
       // a key is only ever sent to the site it was made on
       key: () => (key && key.base === site ? key.key : null),
@@ -666,10 +684,11 @@ function productionMenu() {
 }
 
 async function start() {
-  lang = pickLang(app.getLocale())
+  // was: lang = pickLang(app.getLocale()), before the settings were read
+  settings = loadSettings()
+  lang = settings.lang || pickLang(app.getLocale())
   t = translator(lang)
   productionMenu()
-  settings = loadSettings()
   overlay = makeOverlay()
   tray = new AppTray(join(assets, 'tray.png'), { status: statusLine(), paired: false, petVisible: settings.petVisible, autostart: !DEMO && safeAutostartEnabled(), demo: DEMO, companions: [] }, {
     open: showMain,

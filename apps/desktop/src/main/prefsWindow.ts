@@ -16,6 +16,9 @@ export interface PrefsState {
   pet: boolean
   /** the pet above every window */
   petOnTop: boolean
+  /** the language chosen for the app ('' = the system's) and the one the system would give */
+  lang: string
+  systemLang: string
   autostart: boolean
   autostartAvailable: boolean
   /** her desktop's folder on this computer, whose desktop it holds, and what the sync is doing */
@@ -34,6 +37,8 @@ export interface PrefsActions {
   state: () => PrefsState
   setPet: (on: boolean) => void
   setPetOnTop: (on: boolean) => void
+  /** saves the choice ('' = the system's) and restarts the app when it changes the language shown */
+  setLang: (lang: string) => void
   /** an error message when the OS refused */
   setAutostart: (on: boolean) => string | null
   chooseFolder: (win: BrowserWindow) => Promise<{ ok: boolean, error?: string }>
@@ -120,6 +125,8 @@ export function openPrefsWindow(o: PrefsWindowOptions): BrowserWindow {
   for (const [channel, fn] of Object.entries(handlers)) {
     ipcMain.handle(channel, (e, arg) => (mine(e) ? fn(e, arg) : null))
   }
+  const langListener = (e: Electron.IpcMainEvent, v: unknown) => { if (mine(e)) o.act.setLang(typeof v === 'string' ? v : '') }
+  ipcMain.on('prefs:lang', langListener)
   const sends: Record<string, () => void> = {
     'prefs:desk-open': () => o.act.openFolder(),
     'prefs:desk-now': () => o.act.syncNow(),
@@ -138,6 +145,7 @@ export function openPrefsWindow(o: PrefsWindowOptions): BrowserWindow {
   win.on('closed', () => {
     for (const channel of Object.keys(handlers)) ipcMain.removeHandler(channel)
     for (const [channel, l] of listeners) ipcMain.removeListener(channel, l)
+    ipcMain.removeListener('prefs:lang', langListener)
     if (current === win) current = null
   })
 

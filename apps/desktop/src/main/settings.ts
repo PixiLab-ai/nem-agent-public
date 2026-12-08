@@ -4,6 +4,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { app } from 'electron'
+import { type Lang, savedLang } from '../shared/i18n'
 
 export interface Point { x: number, y: number }
 
@@ -11,6 +12,8 @@ export interface Settings {
   petVisible: boolean
   /** the pet above every window (the default), or a plain window the ones in use cover (a tester's ask, 2026-10-21) */
   petOnTop?: boolean
+  /** the language the human chose for the app and its window; none = the system's */
+  lang?: Lang
   /** the "still running" notice was shown, the first time the window was closed */
   closeHinted?: boolean
   /** where the human last dropped the pet: the display (by id) and the window's top-left */
@@ -24,7 +27,7 @@ export function loadSettings(): Settings {
     const raw = JSON.parse(readFileSync(file(), 'utf8')) as Partial<Settings>
     const p = raw.position
     const position = p && Number.isFinite(p.display) && Number.isFinite(p.at?.x) && Number.isFinite(p.at?.y) ? p : undefined
-    return { petVisible: raw.petVisible !== false, petOnTop: raw.petOnTop !== false, position, closeHinted: raw.closeHinted === true }
+    return { petVisible: raw.petVisible !== false, petOnTop: raw.petOnTop !== false, position, closeHinted: raw.closeHinted === true, lang: savedLang(raw.lang) }
   }
   catch {
     return { petVisible: true }

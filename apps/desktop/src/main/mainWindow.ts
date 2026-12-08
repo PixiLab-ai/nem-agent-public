@@ -27,6 +27,8 @@ const ALLOWED_PERMISSIONS = new Set([
 
 export interface MainWindowOptions {
   base: string
+  /** the site's locale to open it in (`fr-FR`): the language chosen in the settings, or the system's */
+  locale?: string
   userAgentTag: string
   /** this computer's key, or null while it isn't paired */
   key: () => string | null
@@ -156,6 +158,7 @@ export function createMainWindow(o: MainWindowOptions): BrowserWindow {
   })
   win.webContents.on('will-attach-webview', e => e.preventDefault())
 
-  void win.loadURL(`${o.base}/me`)
+  // was: `${o.base}/me` alone
+  void win.loadURL(o.locale ? `${o.base}/l/${o.locale}/me` : `${o.base}/me`)
   return win
 }

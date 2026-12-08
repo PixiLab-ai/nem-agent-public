@@ -1,5 +1,5 @@
 // The settings window's page: the app's own settings (main/prefsWindow.ts), drawn from one state.
-import { pickLang, translator } from '../shared/i18n'
+import { LANG_NAMES, LANGS, type Lang, pickLang, translator } from '../shared/i18n'
 import { STRINGS } from '../shared/strings'
 import type { PrefsApi } from '../preload/prefs'
 import type { PrefsState } from '../main/prefsWindow'
@@ -64,6 +64,13 @@ function render(s: PrefsState) {
   $<HTMLInputElement>('pet').checked = s.pet
   $<HTMLInputElement>('pet-top').checked = s.petOnTop
   $<HTMLInputElement>('pet-top').disabled = !s.pet
+  // the language: the system's (named), then each one in its own words
+  const pick = $<HTMLSelectElement>('lang')
+  if (!pick.options.length) {
+    pick.add(new Option(t('prefs.lang.system', { name: LANG_NAMES[pickLang(s.systemLang)] }), ''))
+    for (const l of LANGS) pick.add(new Option(LANG_NAMES[l as Lang], l))
+  }
+  pick.value = s.lang
   const auto = $<HTMLInputElement>('autostart')
   auto.checked = s.autostart
   auto.disabled = !s.autostartAvailable
@@ -115,6 +122,10 @@ setInterval(() => {
 $<HTMLInputElement>('peek-on').addEventListener('change', async (e) => {
   const r = await window.prefs.setPeek((e.target as HTMLInputElement).checked)
   say('peek-msg', r.ok ? '' : t('prefs.desk.err.other', { code: r.error || '?' }), r.ok ? '' : 'bad')
+})
+$<HTMLSelectElement>('lang').addEventListener('change', (e) => {
+  const v = (e.target as HTMLSelectElement).value
+  if (v !== (state?.lang ?? '')) window.prefs.setLang(v)
 })
 btn('peek-judge').addEventListener('click', () => window.prefs.judge())
 btn('peek-pause').addEventListener('click', () => { void window.prefs.pausePeek(state?.peek.pausedUntil ? 0 : 60) })
