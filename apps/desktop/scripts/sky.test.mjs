@@ -153,3 +153,118 @@ for (const cause of ['view only', 'stop', 'movement', 'changed target']) {
     assert.equal(calls.some(c => c[1].approve), false)
   })
 }
+
+test('caption prime stays local, only a point uses it and a changed patch refuses the arrow', async t => {
+  const { share, calls, open, windows, desktopCapturer } = fixture(2, 'linux', true)
+  t.after(() => share.stop())
+  await open()
+  const send = (type, id, fields = {}) => share.handle({ type, id, ticket: 'grant', x: .25, y: .5, ...fields })
+  await send('prime', 1)
+  await send('prime', 1)
+  assert.deepEqual(calls.map(c => c[0]), ['sky.open', 'capture'])
+  await send('capture', 2, { warm: true })
+  assert.equal(calls.filter(c => c[0] === 'capture').length, 1)
+  assert.ok(calls.at(-1)[1].jpeg)
+  desktopCapturer.colour++
+  await send('mark', 3, { warm: true, frame: 2 })
+  assert.equal(calls.at(-1)[1].ok, false)
+  assert.equal(windows.length, 1)
+  await send('prime', 1)
+  await send('capture', 4, { prepare: true, warm: true })
+  assert.equal(calls.filter(c => c[0] === 'capture').length, 4)
+})
+
+test('interruption cancels the exact preview, keeps the share and ignores late F8', async t => {
+  const { share, calls, open, ask, keys } = fixture(2, 'linux', true)
+  t.after(() => share.stop())
+  await open()
+  await share.handle({ type: 'capture', ticket: 'grant', id: 1, prepare: true })
+  const pending = ask('click', 2)
+  await new Promise(resolve => setImmediate(resolve))
+  await ask('cancel', 99)
+  assert.equal(keys.has('F8'), true)
+  await ask('cancel', 2)
+  await pending
+  assert.equal(keys.has('F8'), false)
+  assert.equal(share.active, true)
+  await ask('capture', 3)
+  assert.equal(calls.at(-1)[1].id, 3)
+  assert.equal(calls.some(c => c[1].approve), false)
+})
+
+test('withdrawal during the post-F8 check revokes the approval', async t => {
+  const { share, calls, open, ask, keys } = fixture(2, 'darwin', true)
+  t.after(() => share.stop())
+  await open()
+  await share.handle({ type: 'capture', ticket: 'grant', id: 1, prepare: true })
+  const pending = ask('click', 2)
+  await new Promise(resolve => setImmediate(resolve))
+  keys.get('F8')()
+  await ask('cancel', 2)
+  await pending
+  assert.equal(share.active, true)
+  assert.equal(calls.some(c => c[1].approve), false)
+})
+
+test('a live marker visits the point once and returns the pet when the next frame is requested', async t => {
+  const { share, calls, open, ask } = fixture(2)
+  t.after(() => share.stop())
+  const visits = []
+  share.guide = (display, x, y) => {
+    visits.push([display.id, x, y])
+    return () => visits.push('home')
+  }
+  await open()
+  await ask('capture', 1)
+  await share.handle({ type: 'mark', ticket: 'grant', frame: 1, id: 2, x: .3, y: .4, warm: true })
+  assert.equal(calls.at(-1)[1].ok, true)
+  assert.deepEqual(visits, [[90, .3, .4]])
+  await ask('capture', 3)
+  assert.equal(visits[1], 'home')
+  share.guide = () => { throw new Error('overlay unavailable') }
+  await share.handle({ type: 'mark', ticket: 'grant', frame: 3, id: 4, x: .3, y: .4, warm: true })
+  assert.equal(calls.at(-1)[1].ok, true)
+  assert.ok(share.active)
+})
+
+test('the pet respects reduced motion and its own display, restores home and yields to dragging', () => {
+  const source = readFileSync(new URL('../src/main/overlay.ts', import.meta.url), 'utf8')
+  const js = transformSync(source, { loader: 'ts', format: 'cjs' }).code
+  const area = { x: -1600, y: 120, width: 1600, height: 900 }
+  const display = { id: 42, workArea: area, bounds: area }
+  const motion = { prefersReducedMotion: true, shouldRenderRichAnimation: true }
+  const electron = { screen: { getDisplayNearestPoint: () => display }, systemPreferences: { getAnimationSettings: () => motion } }
+  const module = { exports: {} }
+  let now = 0, tick
+  runInNewContext(js, {
+    module, require: name => { assert.equal(name, 'electron'); return electron }, process: { platform: 'linux' },
+    Date: { now: () => now }, setInterval: f => { tick = f; return 1 }, clearInterval: () => { tick = undefined },
+  })
+  const home = [-300, 480], frames = []
+  let position = home
+  const pet = Object.assign(Object.create(module.exports.Overlay.prototype), {
+    shown: true, o: { onTop: true }, send: (_, frame) => frames.push(frame),
+    win: { isDestroyed: () => false, getPosition: () => position, setPosition: (x, y) => { position = [x, y] } },
+  })
+  assert.equal(pet.guide(display, .25, .5), undefined)
+  motion.prefersReducedMotion = false
+  assert.equal(pet.guide({ ...display, id: 99 }, .25, .5), undefined)
+  assert.equal(tick, undefined)
+  const restore = pet.guide(display, .25, .5)
+  now += 1000
+  tick()
+  assert.equal(tick, undefined)
+  assert.deepEqual(position, [-1176, 304])
+  assert.equal(Math.abs(frames.at(-1).angle), Math.PI)
+  restore()
+  assert.deepEqual(position, home)
+  assert.equal(frames.at(-1).angle, undefined)
+  const old = pet.guide(display, .8, .2)
+  now += 1000
+  tick()
+  pet.endGuide(false)
+  const atDrag = position
+  old()
+  assert.deepEqual(position, atDrag)
+  assert.notDeepEqual(position, home)
+})

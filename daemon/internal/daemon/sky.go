@@ -110,7 +110,7 @@ func (d *Daemon) skyIPC(ctx context.Context, c *ipc.Conn, method string, raw jso
 		return nil, ipc.Errorf("sky_unavailable", "could not connect")
 	}
 	conn.SetReadLimit(2048)
-	if wsjson.Write(dial, conn, map[string]any{"version": 1, "ticket": p.Ticket, "control": input != nil}) != nil {
+	if wsjson.Write(dial, conn, map[string]any{"version": 1, "ticket": p.Ticket, "control": input != nil, "live": true}) != nil {
 		if input != nil {
 			input.close()
 		}
@@ -187,11 +187,14 @@ func (l *skyLink) run(ctx context.Context, s *skyConnection) {
 		switch r.Type {
 		case "pong", "ready":
 			continue
-		case "capture", "crop", "mark", "click", "scroll_down", "scroll_up":
+		case "prime", "cancel", "capture", "crop", "mark", "click", "scroll_down", "scroll_up":
 			if r.ID == 0 || r.X < 0 || r.X > 1 || r.Y < 0 || r.Y > 1 {
 				return
 			}
 			if !s.accept(r) {
+				if r.Type == "cancel" || r.Type == "prime" {
+					continue
+				}
 				if sendSkyReply(ctx, s.conn, skyReply{ID: r.ID}) != nil {
 					return
 				}
@@ -219,6 +222,7 @@ type skyRequest struct {
 	Ticket  string  `json:"ticket"`
 	ID      uint32  `json:"id"`
 	Frame   uint32  `json:"frame"`
+	Warm    bool    `json:"warm"`
 	Prepare bool    `json:"prepare"`
 	X       float64 `json:"x"`
 	Y       float64 `json:"y"`
@@ -238,6 +242,14 @@ func (s *skyConnection) accept(r skyRequest) bool {
 		return false
 	}
 	switch r.Type {
+	case "prime":
+		return s.pending == nil && !r.Prepare
+	case "cancel":
+		if s.pending == nil || r.ID != s.pending.ID {
+			return false
+		}
+		s.pending = nil
+		return true
 	case "capture":
 		s.pending = nil
 		s.frame = 0

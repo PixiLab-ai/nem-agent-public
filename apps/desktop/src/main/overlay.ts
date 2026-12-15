@@ -9,7 +9,7 @@
 //     the renderer turns hits back on while the pointer is over an opaque pixel of the pet.
 // Dragging is done here, not by the window manager: while the button is held, the main process
 // follows the cursor (a 60 Hz timer that only runs during a drag).
-import { BrowserWindow, type Display, ipcMain, type Rectangle, screen } from 'electron'
+import { BrowserWindow, type Display, ipcMain, type Rectangle, screen, systemPreferences } from 'electron'
 import type { Point } from './settings'
 
 export const OVERLAY_W = 260
@@ -117,7 +117,52 @@ export class Overlay {
     void this.win.loadFile(o.page, { query: { mode: this.mode, lang: o.lang } })
   }
 
-  private onDisplays = () => this.keepOnScreen()
+  private onDisplays = () => {
+    this.endGuide?.()
+    this.keepOnScreen()
+  }
+
+  private endGuide?: (restore?: boolean) => void
+
+  /** Visit a spoken point on the pet's own display. No focus or position save.
+   * The regular pointer appears immediately, even when the pet is hidden. */
+  guide(d: Display, x: number, y: number) {
+    if (!this.shown || !this.onTop || this.drag || this.win.isDestroyed()) return
+    const centre = this.centre()
+    if (!centre || screen.getDisplayNearestPoint(centre).id !== d.id) return
+    const motion = systemPreferences.getAnimationSettings()
+    if (motion.prefersReducedMotion || !motion.shouldRenderRichAnimation) return
+    this.endGuide?.()
+    const [ox, oy] = this.win.getPosition()
+    const tip = { x: d.bounds.x + x * d.bounds.width, y: d.bounds.y + y * d.bounds.height }
+    // Leave room for the point, the speech bubble and the display edge.
+    const dest = clampInto(d.workArea, tip.x + (x < .5 ? 154 : -154) - OVERLAY_W / 2, tip.y - OVERLAY_H + 44)
+    const dx = dest.x - ox, dy = dest.y - oy
+    const angle = Math.atan2(tip.y - dest.y - OVERLAY_H + 44, tip.x - dest.x - OVERLAY_W / 2)
+    const duration = Math.min(720, Math.max(300, Math.hypot(dx, dy) * .55))
+    const start = Date.now()
+    const finish = (restore = true) => {
+      if (this.endGuide !== finish) return
+      clearInterval(timer)
+      this.endGuide = undefined
+      if (this.win.isDestroyed()) return
+      this.send('overlay:frame', { type: 'guide' })
+      if (restore) this.win.setPosition(ox, oy)
+    }
+    this.endGuide = finish
+    const timer = setInterval(() => {
+      if (this.win.isDestroyed()) { finish(); return }
+      const phase = Math.max(0, Math.min(1, (Date.now() - start) / duration))
+      const t = phase * phase * (3 - 2 * phase)
+      const lift = 7 * Math.abs(Math.sin(phase * 4 * Math.PI))
+      this.win.setPosition(Math.round(ox + dx * t), Math.round(oy + dy * t - lift))
+      if (phase === 1) {
+        clearInterval(timer)
+        this.send('overlay:frame', { type: 'guide', angle })
+      }
+    }, 25)
+    return finish
+  }
 
   private startSpot(): Point {
     const s = this.o.saved
@@ -158,6 +203,7 @@ export class Overlay {
     ipcMain.handle('overlay:grab-start', (e) => {
       if (!this.fromHere(e)) return
       this.endDrag()
+      this.endGuide?.(false)
       const start = screen.getCursorScreenPoint()
       const [wx, wy] = this.win.getPosition()
       const timer = setInterval(() => this.follow(), 16)
@@ -238,6 +284,7 @@ export class Overlay {
       this.shown = true
     }
     else if (!on && this.shown) {
+      this.endGuide?.()
       this.win.hide()
       this.shown = false
     }
@@ -248,6 +295,7 @@ export class Overlay {
   /** Above every window, or a plain one. Electron has no "always below": off, the pet stays where it is in the
    *  stack and the windows the human brings up cover it. */
   setOnTop(on: boolean) {
+    if (!on) this.endGuide?.()
     this.o.onTop = on
     if (this.win.isDestroyed() || !this.restacks) return
     if (on) this.win.setAlwaysOnTop(true, 'screen-saver')
@@ -255,6 +303,7 @@ export class Overlay {
   }
 
   destroy() {
+    this.endGuide?.(false)
     this.endDrag()
     screen.off('display-removed', this.onDisplays)
     screen.off('display-metrics-changed', this.onDisplays)

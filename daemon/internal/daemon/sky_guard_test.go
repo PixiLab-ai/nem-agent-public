@@ -20,7 +20,7 @@ func (p *skyFake) post(ctx context.Context, op string, x, y int, f skyFocus) boo
 	return true
 }
 func TestSkyLocalGrant(t *testing.T) {
-	for _, test := range []string{"off", "wrong frame", "decline", "approved", "expired", "focus", "window", "mouse", "stop"} {
+	for _, test := range []string{"off", "withdrawn", "wrong frame", "decline", "approved", "expired", "focus", "window", "mouse", "stop"} {
 		t.Run(test, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -51,6 +51,10 @@ func TestSkyLocalGrant(t *testing.T) {
 				t.Fatal("preview")
 			}
 			switch test {
+			case "withdrawn":
+				if s.accept(skyRequest{ID: 99, Type: "cancel"}) || !s.accept(skyRequest{ID: r.ID, Type: "cancel"}) || s.pending != nil {
+					t.Fatal("withdrawal must match the pending request")
+				}
 			case "expired":
 				s.deadline = time.Now().Add(-time.Second)
 			case "focus":

@@ -33,10 +33,11 @@ func TestSkyBridge(t *testing.T) {
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
 		var hello struct {
+			Live    bool
 			Ticket  string
 			Version int
 		}
-		if wsjson.Read(ctx, conn, &hello) != nil || hello.Ticket != ticket || hello.Version != 1 {
+		if wsjson.Read(ctx, conn, &hello) != nil || hello.Ticket != ticket || hello.Version != 1 || !hello.Live {
 			t.Error("bad handshake")
 			return
 		}

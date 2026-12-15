@@ -19,6 +19,7 @@ const card = ref(false)
 const owner = ref('')
 /** Peek is on: the pet shows it's noticing what you're up to (never hidden, never secret) */
 const peeking = ref(false)
+const guide = ref<number>()
 let cardTimer: ReturnType<typeof setTimeout> | null = null
 let dragging = false
 let hovering = false
@@ -26,10 +27,14 @@ const offs: (() => void)[] = []
 
 // --- what the main process sends ------------------------------------------------------------
 
-interface ChatFrame { type: string, face?: string, kind?: PetFrame['kind'], text?: string, trigger?: string, pet?: Pet }
+interface ChatFrame { type: string, angle?: number, face?: string, kind?: PetFrame['kind'], text?: string, trigger?: string, pet?: Pet }
 
 function onChat(f: ChatFrame) {
   switch (f.type) {
+    case 'guide':
+      guide.value = f.angle
+      if (f.angle != null) sprite.value?.hop()
+      break
     case 'turn_start':
       thinking.value = true
       break
@@ -142,7 +147,7 @@ function onLeave() {
   window.nem.hover(false)
 }
 
-watch([pet, bubble, thinking, mood, hatching, card, peeking, () => hearts.value.length > 0], () => nextTick(reportHits))
+watch([pet, bubble, thinking, mood, hatching, card, peeking, guide, () => hearts.value.length > 0], () => nextTick(reportHits))
 
 onMounted(() => {
   offs.push(window.nem.on('overlay:info', (p) => {
@@ -173,6 +178,10 @@ onBeforeUnmount(() => {
       <!-- the eyes go in the sprite's own box: beside the pet, not at the top of the bubble above it (a tester, 2026-10-21) -->
       <PetSprite ref="sprite" :scale="4" :thinking="thinking" :mood="mood" :quiet="card" @tap="onTap" @grab="onGrab" @menu="onMenu">
         <template #side>
+          <svg v-if="guide != null" class="sky-guide" data-shape aria-hidden="true" viewBox="0 0 24 24"
+            :style="{ transform: 'rotate(' + guide + 'rad) translateX(58px)' }">
+            <path d="M3 9h9V4l9 8-9 8v-5H3z" fill="#7945eb" stroke="white" stroke-width="2" stroke-linejoin="round" />
+          </svg>
           <span v-if="peeking && pet && !pet.muted" class="peek-eyes" data-shape aria-hidden="true">👀</span>
         </template>
       </PetSprite>

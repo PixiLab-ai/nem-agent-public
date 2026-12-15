@@ -444,6 +444,9 @@ function showMain() {
           // The remote page has no preload. Only tell it to release this share.
           if (!sky?.active && main && !main.isDestroyed())
             void main.webContents.executeJavaScript("window.dispatchEvent(new Event('nemsky-ended'))").catch(() => {})
+        }, (display, x, y) => {
+          if (petShouldShow() && !petInfo?.egg && status?.companion === id)
+            return overlay?.guide(display, x, y)
         })
         void sky.open(main, id, ticket, person.name)
       },
