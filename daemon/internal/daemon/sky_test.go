@@ -33,15 +33,25 @@ func TestSkyBridge(t *testing.T) {
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
 		var hello struct {
+			Watch   bool
 			Live    bool
 			Ticket  string
 			Version int
 		}
-		if wsjson.Read(ctx, conn, &hello) != nil || hello.Ticket != ticket || hello.Version != 1 || !hello.Live {
+		if wsjson.Read(ctx, conn, &hello) != nil || hello.Ticket != ticket || hello.Version != 1 || !hello.Live || !hello.Watch {
 			t.Error("bad handshake")
 			return
 		}
 		conn.SetReadLimit(600 << 10)
+		wsjson.Write(ctx, conn, map[string]any{"type": "sample", "id": 2147483649, "force": true})
+		var still struct {
+			ID uint32
+			OK bool
+		}
+		if wsjson.Read(ctx, conn, &still) != nil || !still.OK || still.ID != 2147483649 {
+			t.Error("unchanged sample did not keep its ID")
+			return
+		}
 		wsjson.Write(ctx, conn, map[string]any{"type": "capture", "id": 317})
 		kind, b, err := conn.Read(ctx)
 		if err != nil || kind != websocket.MessageBinary || len(b) != 4+512<<10 || binary.BigEndian.Uint32(b) != 317 {
@@ -64,7 +74,7 @@ func TestSkyBridge(t *testing.T) {
 	if err := keys.Set(config.Account(server.URL), "test"); err != nil {
 		t.Fatal(err)
 	}
-	if res := sh.call(t, "sky.open", skyReply{Ticket: ticket, Companion: companion}); res.Error != nil {
+	if res := sh.call(t, "sky.open", skyReply{Ticket: ticket, Companion: companion, Watch: true}); res.Error != nil {
 		t.Fatal(res.Error)
 	}
 	wait := func(kind string) map[string]any {
@@ -74,6 +84,12 @@ func TestSkyBridge(t *testing.T) {
 			t.Fatal(m)
 		}
 		return m
+	}
+	if wait("sample")["force"] != true {
+		t.Fatal("lost refresh request")
+	}
+	if res := sh.call(t, "sky.reply", skyReply{Ticket: ticket, ID: 2147483649, OK: true}); res.Error != nil {
+		t.Fatal(res.Error)
 	}
 	wait("capture")
 	if res := sh.call(t, "sky.reply", skyReply{Ticket: ticket, ID: 317, JPEG: make([]byte, 512<<10)}); res.Error != nil {
@@ -89,5 +105,22 @@ func TestSkyBridge(t *testing.T) {
 	wait("end")
 	if !<-verified {
 		t.Fatal("missing mark acknowledgement")
+	}
+}
+
+func TestSkySampleIsolation(t *testing.T) {
+	s := &skyConnection{ctx: context.Background(), frame: 9}
+	r := skyRequest{Type: "sample", ID: 1<<31 | 1}
+	if s.accept(r) {
+		t.Fatal("accepted sample without a grant")
+	}
+	s.watch = true
+	if !s.accept(r) || s.accept(r) || s.frame != 9 {
+		t.Fatal("sample broke cadence or changed the armed frame")
+	}
+	s.sampled = time.Time{}
+	s.pending = &skyRequest{ID: 5, Type: "click"}
+	if s.accept(r) || s.pending == nil || s.frame != 9 {
+		t.Fatal("sample interfered with a preview")
 	}
 }

@@ -23,6 +23,8 @@ type skyLink struct {
 }
 type skyConnection struct {
 	ctx      context.Context
+	watch    bool
+	sampled  time.Time
 	mu       sync.Mutex
 	input    skyInput
 	frame    uint32
@@ -35,6 +37,7 @@ type skyConnection struct {
 }
 type skyReply struct {
 	Reason string `json:"reason,omitempty"`
+	Watch  bool   `json:"watch,omitempty"`
 	// Both fields come exclusively from the local picker and confirmation.
 	Display   *skyDisplay `json:"display,omitempty"`
 	Approve   bool        `json:"approve,omitempty"`
@@ -111,7 +114,7 @@ func (d *Daemon) skyIPC(ctx context.Context, c *ipc.Conn, method string, raw jso
 		return nil, ipc.Errorf("sky_unavailable", "could not connect")
 	}
 	conn.SetReadLimit(2048)
-	if wsjson.Write(dial, conn, map[string]any{"version": 1, "ticket": p.Ticket, "control": input != nil, "live": true}) != nil {
+	if wsjson.Write(dial, conn, map[string]any{"version": 1, "ticket": p.Ticket, "control": input != nil, "live": true, "watch": p.Watch}) != nil {
 		if input != nil {
 			input.close()
 		}
@@ -119,7 +122,7 @@ func (d *Daemon) skyIPC(ctx context.Context, c *ipc.Conn, method string, raw jso
 		return nil, ipc.Errorf("sky_unavailable", "handshake failed")
 	}
 	run, cancel := context.WithCancel(ctx)
-	session := &skyConnection{ctx: run, input: input, shell: c, ticket: p.Ticket, conn: conn, cancel: cancel}
+	session := &skyConnection{ctx: run, input: input, shell: c, ticket: p.Ticket, conn: conn, cancel: cancel, watch: p.Watch}
 	l.mu.Lock()
 	if l.active != nil {
 		l.mu.Unlock()
@@ -195,7 +198,7 @@ func (l *skyLink) run(ctx context.Context, s *skyConnection) {
 		switch r.Type {
 		case "pong", "ready":
 			continue
-		case "prime", "cancel", "capture", "crop", "mark", "click", "scroll_down", "scroll_up":
+		case "sample", "prime", "cancel", "capture", "crop", "mark", "click", "scroll_down", "scroll_up":
 			if r.ID == 0 || r.X < 0 || r.X > 1 || r.Y < 0 || r.Y > 1 {
 				return
 			}
@@ -232,6 +235,7 @@ type skyDisplay struct {
 }
 
 type skyRequest struct {
+	Force    bool    `json:"force,omitempty"`
 	Verified bool    `json:"verified,omitempty"`
 	Type     string  `json:"type"`
 	Ticket   string  `json:"ticket"`
@@ -253,10 +257,18 @@ type skyInput interface {
 func (s *skyConnection) accept(r skyRequest) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.ctx.Err() != nil {
+	if s.ctx.Err() != nil || (r.ID >= 1<<31) != (r.Type == "sample") {
 		return false
 	}
 	switch r.Type {
+	case "sample":
+		// Isolate samples from the one-shot frame and any preview. Allow
+		// some jitter on the server's one-second schedule.
+		if !s.watch || s.pending != nil || r.Prepare || r.Verified || time.Since(s.sampled) < 850*time.Millisecond {
+			return false
+		}
+		s.sampled = time.Now()
+		return true
 	case "prime":
 		return s.pending == nil && !r.Prepare
 	case "cancel":

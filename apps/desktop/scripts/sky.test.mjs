@@ -8,7 +8,7 @@ import { transformSync } from 'esbuild'
 
 const code = transformSync(readFileSync(new URL('../src/main/sky.ts', import.meta.url), 'utf8'), { loader: 'ts', format: 'cjs' }).code
 
-function fixture(response, platform = 'linux', allowInput = false) {
+function fixture(response, platform = 'linux', allowInput = false, watch = false) {
   const callsOfPicker = []
   const keys = new Map()
   const cursor = { x: 40, y: 30 }
@@ -35,7 +35,7 @@ function fixture(response, platform = 'linux', allowInput = false) {
     showInactive() { this.visible = true }
   }
   const image = (width, height, value = desktopCapturer.colour) => ({
-    toBitmap: () => Buffer.from([value]),
+    toBitmap: () => Buffer.from([value, value, value, 255]),
     getSize: () => ({ width, height }), isEmpty: () => false,
     resize: ({ width: w }) => image(w, Math.round(height * w / width)),
     crop: rect => { calls.push(['crop', {...rect}]); return image(rect.width, rect.height, value) },
@@ -54,7 +54,8 @@ function fixture(response, platform = 'linux', allowInput = false) {
       if (!opts.buttons.includes('sky.request')) return { response }
       assert.deepEqual([...opts.buttons], ['dialog.cancel', 'sky.pointOnly', 'sky.request'])
       callsOfPicker.push(opts.detail)
-      return { response: allowInput === 'cancel' ? 0 : allowInput ? 2 : 1 }
+      if (opts.checkboxLabel) assert.equal(opts.checkboxChecked, false)
+      return { response: allowInput === 'cancel' ? 0 : allowInput ? 2 : 1, checkboxChecked: watch && !!opts.checkboxLabel }
     }, showErrorBox: () => assert.fail('Unexpected error') },
   }
   const module = { exports: {} }
@@ -62,10 +63,46 @@ function fixture(response, platform = 'linux', allowInput = false) {
     process: { platform, env: { DISPLAY: ':test', XDG_SESSION_TYPE: 'x11' } } })
   const daemon = { call: async (method, p) => { calls.push([method, { ...p }]) } }
   const share = new module.exports.SkyShare(daemon, k => k, () => {})
-  const open = () => share.open({ isVisible: () => true }, 'companion', 'grant', 'Companion')
+  const open = (call = false) => share.open({ isVisible: () => true }, 'companion', 'grant', 'Companion', call)
   const ask = (type, id, ticket = 'grant') => share.handle({ type, id, ticket, x: .25, y: .5, frame: 1 })
   return { share, calls, windows, open, ask, screen, desktopCapturer, cursor, keys, callsOfPicker }
 }
+
+test('live samples need a call and a separate grant, even with input enabled', async () => {
+  for (const [call, watch] of [[false, true], [true, false]]) {
+    const { share, calls, open, ask } = fixture(2, 'linux', true, watch)
+    await open(call)
+    assert.equal(calls[0][1].watch, false)
+    await ask('sample', 2147483649)
+    assert.equal(calls.some(([type]) => type === 'capture'), false)
+    share.stop()
+  }
+})
+
+test('live vision sends changes, retains the manual crop and releases in-flight images on stop', async () => {
+  const { share, calls, windows, open, ask, desktopCapturer } = fixture(2, 'win32', false, true)
+  await open(true)
+  assert.equal(calls[0][1].watch, true)
+  assert.ok(windows[0].html.includes('sky.live'))
+  await ask('capture', 1)
+  await ask('sample', 2147483649)
+  assert.deepEqual(calls.at(-2), ['capture', { width: 1280, height: 720 }])
+  assert.equal(Buffer.from(calls.at(-1)[1].jpeg, 'base64').toString(), '1280x720')
+  await ask('sample', 2147483650)
+  assert.equal(calls.at(-1)[1].ok, true)
+  assert.equal(calls.at(-1)[1].jpeg, undefined)
+  desktopCapturer.colour += 90
+  await ask('sample', 2147483651)
+  assert.ok(calls.at(-1)[1].jpeg)
+  await share.handle({ type: 'sample', id: 2147483652, ticket: 'grant', force: true })
+  assert.ok(calls.at(-1)[1].jpeg)
+  await ask('crop', 2)
+  assert.equal(Buffer.from(calls.at(-1)[1].jpeg, 'base64').toString(), '640x360')
+  const pending = ask('sample', 2147483653)
+  share.stop()
+  await pending
+  assert.equal(calls.at(-1)[0], 'sky.stop')
+})
 
 test('cancel never opens a link or requests a thumbnail', async () => {
   const { open, share, calls, windows } = fixture(0)

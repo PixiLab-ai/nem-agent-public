@@ -434,8 +434,8 @@ function showMain() {
       // always said: the site remembers the last language it was opened in, so "the system's" must name it too
       // (seen 2026-12-08: back from French to the system's, the window stayed French)
       locale: SITE_LOCALES[lang],
-      userAgentTag: `NeminiDesktop/${VERSION} NemSky/1`,
-      onSky: (id, ticket) => {
+      userAgentTag: `NeminiDesktop/${VERSION} NemSky/1 NemSkyLive/1`,
+      onSky: (id, ticket, call) => {
         if (!nemd || !main?.isVisible() || !key || key.base !== site || sky?.active) return
         const person = companions.find(c => c.uuid === id)
         if (!person) return
@@ -448,7 +448,7 @@ function showMain() {
           if (petShouldShow() && !petInfo?.egg && status?.companion === id)
             return overlay?.guide(display, x, y)
         })
-        void sky.open(main, id, ticket, person.name)
+        void sky.open(main, id, ticket, person.name, call)
       },
       // a key is only ever sent to the site it was made on
       key: () => (key && key.base === site ? key.key : null),

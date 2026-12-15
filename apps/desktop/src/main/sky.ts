@@ -2,7 +2,7 @@ import { BrowserWindow, desktopCapturer, dialog, globalShortcut, screen, type Di
 import type { Nemd } from './nemd'
 import type { T } from '../shared/i18n'
 
-interface Request { warm?: boolean, prepare?: boolean, ticket: string, type: string, id: number, frame: number, x: number, y: number }
+interface Request { force?: boolean, warm?: boolean, prepare?: boolean, ticket: string, type: string, id: number, frame: number, x: number, y: number }
 
 // Never pick a different display when the shared one disappears.
 function geometry(d: Display) {
@@ -31,15 +31,37 @@ function watchMovement() {
   }
 }
 
-async function snapshot(display: Display) {
+async function snapshot(display: Display, limit?: number) {
   const { width, height } = display.size
+  const scale = limit ? Math.min(display.scaleFactor, limit / Math.max(width, height)) : display.scaleFactor
   const sources = await desktopCapturer.getSources({
-    types: ['screen'], thumbnailSize: { width: Math.round(width * display.scaleFactor), height: Math.round(height * display.scaleFactor) },
+    types: ['screen'], thumbnailSize: { width: Math.round(width * scale), height: Math.round(height * scale) },
   })
   const src = sources.find(s => s.display_id === String(display.id))
     ?? (sources.length === 1 && !sources[0].display_id && screen.getAllDisplays().length === 1 ? sources[0] : undefined)
   if (!src || src.thumbnail.isEmpty()) throw Error('No matching display')
-  return src.thumbnail
+  const image = src.thumbnail
+  if (limit) {
+    const size = image.getSize()
+    if (Math.max(size.width, size.height) > limit)
+      return image.resize(size.width > size.height ? { width: limit } : { height: limit })
+  }
+  return image
+}
+
+// Compare a small local thumbnail against the last uploaded one so gradual
+// changes add up. Disregard tiny colour fluctuations and cursor movement.
+function sceneChanged(old: Uint8Array | undefined, now: Uint8Array) {
+  if (!old || old.length !== now.length) return true
+  // A pair of digits changing in a progress label can affect fewer than
+  // twenty pixels in the reduced image.
+  const threshold = Math.max(1, now.length / 4 * .0002)
+  let changed = 0
+  for (let i = 0; i < now.length; i += 4) {
+    const delta = Math.abs(old[i] - now[i]) + Math.abs(old[i+1] - now[i+1]) + Math.abs(old[i+2] - now[i+2])
+    if (delta > 48 && ++changed >= threshold) return true
+  }
+  return false
 }
 
 // Verify locally after the cancellation countdown. Even the confirmation image stays local.
@@ -123,6 +145,9 @@ export class SkyShare {
   private bar?: BrowserWindow
   private marker?: BrowserWindow
   private control = false
+  private watch = false
+  private sampling = false
+  private thumbnail?: Uint8Array
   private dismiss?: () => void
   private previewID = 0
   private captureID = 0
@@ -139,7 +164,7 @@ export class SkyShare {
   constructor(private daemon: Nemd, private t: T, private changed: () => void,
     private guide?: (display: Display, x: number, y: number) => (() => void) | undefined) {}
 
-  async open(win: BrowserWindow, companion: string, ticket: string, name: string) {
+  async open(win: BrowserWindow, companion: string, ticket: string, name: string, call = false) {
     if (this.active) return
     this.ticket = ticket
     const displays = screen.getAllDisplays()
@@ -151,30 +176,38 @@ export class SkyShare {
       }
       const cancel = this.t('dialog.cancel')
       const offer = canControl()
+      // Offer live observation once, on the last native consent dialog.
+      // Neither the page nor the server can preselect it.
+      const liveChoice = call ? { checkboxLabel: this.t('sky.watch'), checkboxChecked: false } : {}
       let index = 0
       if (!offer || displays.length !== 1) {
-        const { response } = await dialog.showMessageBox(win, { ...picker, buttons: [cancel, ...choices] })
+        const { response, checkboxChecked } = await dialog.showMessageBox(win, {
+          ...picker, ...(!offer ? liveChoice : {}), buttons: [cancel, ...choices],
+        })
         if (this.ticket !== ticket) return
         index = response - 1
         if (!displays[index] || !win.isVisible()) { this.stop(); return }
+        this.watch = !offer && call && checkboxChecked === true
       }
       // A missed checkbox used to look like a companion refusing to click.
       // Make both modes explicit, with Cancel still the keyboard default.
       if (offer) {
-        const { response } = await dialog.showMessageBox(win, {
-          ...picker, buttons: [cancel, this.t('sky.pointOnly'), this.t('sky.request')],
+        const { response, checkboxChecked } = await dialog.showMessageBox(win, {
+          ...picker, ...liveChoice, buttons: [cancel, this.t('sky.pointOnly'), this.t('sky.request')],
           detail: [choices[index], picker.detail, this.t('sky.allow')].join('\n'),
         })
         if (this.ticket !== ticket) return
         if ((response !== 1 && response !== 2) || !win.isVisible()) { this.stop(); return }
         this.control = response === 2
+        this.watch = call && checkboxChecked === true
       }
       const display = this.selected = displays[index]
       if (!screen.getAllDisplays().some(d => geometry(d) === geometry(display))) { this.stop(); return }
       const b = display.workArea
-      const mode = this.control ? this.t('sky.control') : this.t('sky.pointOnly')
+      const mode = (this.watch ? this.t('sky.live') + ' · ' : '') + (this.control ? this.t('sky.control') : this.t('sky.pointOnly'))
+      const barWidth = this.watch ? 350 : 252
       const bar = await surface('<a href="nemini-app://stop/" style="text-decoration:none;color:white;background:#992346;padding:8px 16px;border-radius:20px">● ' + mode + ' · ' + this.t('sky.stop') + '</a>',
-        b.x + Math.round((b.width - 252) / 2), b.y + 8, 252, 42, this.stop)
+        b.x + Math.round((b.width - barWidth) / 2), b.y + 8, barWidth, 42, this.stop)
       if (this.ticket !== ticket) { bar.destroy(); return }
       this.bar = bar
       bar.on('closed', () => { if (this.ticket === ticket) this.stop() })
@@ -188,7 +221,7 @@ export class SkyShare {
       screen.on('display-removed', this.stop)
       screen.on('display-metrics-changed', this.stop)
       this.changed()
-      await this.daemon.call('sky.open', { companion, ticket, display: this.control ? inputBounds(display) : undefined })
+      await this.daemon.call('sky.open', { companion, ticket, watch: this.watch, display: this.control ? inputBounds(display) : undefined })
       if (this.ticket !== ticket) void this.daemon.call('sky.stop', { ticket }).catch(() => {})
     }
     catch {
@@ -209,6 +242,8 @@ export class SkyShare {
     clearTimeout(this.clearPrime)
     this.primed = undefined
     this.control = false
+    this.watch = false
+    this.thumbnail = undefined
     this.selected = this.frame = undefined
     clearTimeout(this.clearFrame)
     this.clearMark()
@@ -292,6 +327,24 @@ export class SkyShare {
           this.previewID = 0
           this.dismiss?.()
         }
+        return
+      }
+      if (r.type === 'sample') {
+        if (!this.watch || this.previewID || this.marker || this.sampling) { await reply(false); return }
+        this.sampling = true
+        const capture = this.captureID
+        try {
+          const image = await snapshot(display, 1280)
+          if (ticket !== this.ticket) return
+          if (this.previewID || this.marker || this.captureID !== capture) { await reply(false); return }
+          const now = image.resize({ width: 320, height: 180, quality: 'good' }).toBitmap()
+          if (!r.force && !sceneChanged(this.thumbnail, now)) { await reply(true); return }
+          const data = jpeg(image)
+          this.thumbnail = now
+          await reply(true, data)
+        }
+        catch { await reply(false) }
+        finally { this.sampling = false }
         return
       }
       if (r.type === 'prime') {
