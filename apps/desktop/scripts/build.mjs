@@ -36,4 +36,9 @@ for (const f of ['index.html', 'pair.css']) copyFileSync(resolve(root, 'src/pair
 mkdirSync(resolve(dist, 'prefs'), { recursive: true })
 await esbuild({ bundle: true, platform: 'browser', format: 'iife', target: 'chrome140', sourcemap: true, logLevel: 'warning', entryPoints: [resolve(root, 'src/prefs/prefs.ts')], outfile: resolve(dist, 'prefs/prefs.js') })
 for (const f of ['index.html', 'prefs.css']) copyFileSync(resolve(root, 'src/prefs', f), resolve(dist, 'prefs', f))
+
+// the page the main window shows when the site can't be loaded: a plain page too
+mkdirSync(resolve(dist, 'offline'), { recursive: true })
+await esbuild({ bundle: true, platform: 'browser', format: 'iife', target: 'chrome140', sourcemap: true, logLevel: 'warning', entryPoints: [resolve(root, 'src/offline/offline.ts')], outfile: resolve(dist, 'offline/offline.js') })
+for (const f of ['index.html', 'offline.css']) copyFileSync(resolve(root, 'src/offline', f), resolve(dist, 'offline', f))
 console.log('built', dist)

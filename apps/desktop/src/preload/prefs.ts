@@ -19,6 +19,8 @@ const api = {
   checkUpdates(): Promise<UpdateCheck> { return ipcRenderer.invoke('prefs:updates') },
   installUpdate() { ipcRenderer.send('prefs:install') },
   openSource() { ipcRenderer.send('prefs:source') },
+  /** the folder with the app's log files, in the file manager */
+  openLogs() { ipcRenderer.send('prefs:logs') },
   signOut() { ipcRenderer.send('prefs:signout') },
   /** quits the whole app: windows, the pet, nemd */
   quit() { ipcRenderer.send('prefs:quit') },

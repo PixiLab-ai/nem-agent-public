@@ -2,6 +2,27 @@
 
 All notable changes to the Nemini desktop app. Versions follow [semver](https://semver.org).
 
+## Unreleased
+
+- **A page when Nemini can't be reached.** With no connection the window used to stay blank. It
+  now says what failed and offers **Try again**, and it opens Nemini by itself as soon as the site
+  answers.
+- **The window opens where you left it,** at the size it had (maximized too). If the screen it was
+  on is gone, it opens centred.
+- **The app knows better when you're away.** It now tells the server how long ago you last
+  touched the computer, so notifications can go to your phone instead; an idle state the system
+  can't name is settled from that number; and on Linux a locked session is noticed within seconds
+  on desktops that report it (it used to take up to five minutes).
+- **The pet steps back for full-screen windows** (Linux, X11): while a full-screen window is in use
+  on the pet's screen — a game, a film — the pet hides, and comes back after. It needs `xprop` and
+  `xwininfo` (the x11-utils package); without them the pet stays as before.
+- **A log file for crashes.** The app keeps `logs/app.log` on your computer; a crash is written
+  there with its details. **Settings → About → Open the logs folder** shows it, to send with a bug
+  report. It never holds your key.
+- **macOS:** started from the disk image or from Downloads, the app offers once to move itself to
+  Applications (from there it can update itself).
+- **Two copies of the app:** an older copy no longer stops the background service of a newer one.
+
 ## 0.1.0-alpha.7 — 2026-12-08
 
 - **The folder no longer fills with "conflict" copies of their pictures.** A picture, a song or a

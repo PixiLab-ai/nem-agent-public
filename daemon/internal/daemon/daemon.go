@@ -69,11 +69,15 @@ type Daemon struct {
 	mu       sync.Mutex
 	cfg      *config.Config
 	presence string
-	sock     context.CancelFunc
-	sockKey  string // what the running socket was opened for: base|companion
-	sockSt   chat.State
-	sockWhy  string
-	root     context.Context
+	// idleS / idleAt: the seconds since the human's last input as the shell last said them, and when it
+	// said so (presence.set's idle_s, 2026-12-11); idleAt zero = the shell never gave a number.
+	idleS   int
+	idleAt  time.Time
+	sock    context.CancelFunc
+	sockKey string // what the running socket was opened for: base|companion
+	sockSt  chat.State
+	sockWhy string
+	root    context.Context
 
 	// her desktop's folder (package desksync): the running engine, what it was started for, its news
 	desk       *desksync.Engine
@@ -298,6 +302,7 @@ func (d *Daemon) reconcileSocket() {
 	opts := chat.Options{
 		URL:    u,
 		Header: c.Header(),
+		Ping:   d.pingFrame,
 		Frame: func(f map[string]any) {
 			t, _ := f["type"].(string)
 			if forwarded[t] {
@@ -320,6 +325,32 @@ func (d *Daemon) reconcileSocket() {
 		},
 	}
 	go d.dial(ctx, opts)
+}
+
+// pingFrame is her socket's ping. With a number from the shell it says what the web client's ping says:
+// the human is at this computer (`visible` — the socket is only open while they are) and how long since
+// their last input, so the server decides who is "there" from the same two fields for a tab and for the
+// app. Without one it is the bare ping, which the server reads as it always did.
+func (d *Daemon) pingFrame() []byte {
+	d.mu.Lock()
+	s, at := d.idleS, d.idleAt
+	d.mu.Unlock()
+	return pingJSON(s, at, time.Now())
+}
+
+// pingJSON: nil = send the bare ping. The seconds grow with the time since the shell said them.
+func pingJSON(idleS int, at, now time.Time) []byte {
+	if at.IsZero() {
+		return nil
+	}
+	if el := now.Sub(at); el > 0 {
+		idleS += int(el / time.Second)
+	}
+	b, err := json.Marshal(map[string]any{"type": "ping", "visible": true, "idle_s": idleS})
+	if err != nil {
+		return nil
+	}
+	return b
 }
 
 func (d *Daemon) setSockLocked(s chat.State, why string) {
@@ -443,6 +474,7 @@ func (d *Daemon) Handle(ctx context.Context, c *ipc.Conn, method string, params 
 	case "presence.set":
 		var p struct {
 			State string `json:"state"`
+			IdleS *int   `json:"idle_s"` // seconds since the last input, when the shell's OS gives them
 		}
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, ipc.Errorf("invalid_params", "presence.set needs {state}")
@@ -455,6 +487,11 @@ func (d *Daemon) Handle(ctx context.Context, c *ipc.Conn, method string, params 
 		d.mu.Lock()
 		changed := d.presence != p.State
 		d.presence = p.State
+		if p.IdleS != nil && *p.IdleS >= 0 {
+			d.idleS, d.idleAt = *p.IdleS, time.Now()
+		} else {
+			d.idleS, d.idleAt = 0, time.Time{} // no number this time: the ping goes back to saying nothing
+		}
 		d.mu.Unlock()
 		d.activeNow.Store(p.State == Active)
 		if changed {

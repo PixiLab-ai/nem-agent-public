@@ -169,6 +169,7 @@ btn('pair').addEventListener('click', () => window.prefs.pair())
 btn('install').addEventListener('click', () => window.prefs.installUpdate())
 btn('quit').addEventListener('click', () => window.prefs.quit())
 btn('source').addEventListener('click', () => window.prefs.openSource())
+btn('logs').addEventListener('click', () => window.prefs.openLogs())
 btn('updates').addEventListener('click', async () => {
   btn('updates').disabled = true
   say('update-msg', t('prefs.about.checking'))

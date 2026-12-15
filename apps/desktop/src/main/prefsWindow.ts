@@ -48,6 +48,8 @@ export interface PrefsActions {
   checkUpdates: () => Promise<UpdateCheck>
   installUpdate: () => void
   openSource: () => void
+  /** opens the folder that holds the app's log and nemd's (to send after a crash) */
+  openLogs: () => void
   signOut: () => void
   pair: () => void
   setPeek: (on: boolean) => Promise<{ ok: boolean, error?: string }>
@@ -132,6 +134,7 @@ export function openPrefsWindow(o: PrefsWindowOptions): BrowserWindow {
     'prefs:desk-now': () => o.act.syncNow(),
     'prefs:install': () => o.act.installUpdate(),
     'prefs:source': () => o.act.openSource(),
+    'prefs:logs': () => o.act.openLogs(),
     'prefs:signout': () => o.act.signOut(),
     'prefs:pair': () => o.act.pair(),
     'prefs:judge': () => o.act.judge(),

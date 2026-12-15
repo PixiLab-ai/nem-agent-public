@@ -58,6 +58,8 @@ export class Overlay {
   readonly restacks = process.platform !== 'linux'
   private shown = false
   private wanted = false
+  /** a full-screen window is in use on the pet's display (fullscreen.ts): hidden until it isn't */
+  private covered = false
   private drag: { timer: NodeJS.Timeout, start: Point, win: Point, moved: boolean, guard: NodeJS.Timeout } | null = null
 
   constructor(private o: OverlayOptions) {
@@ -207,6 +209,29 @@ export class Overlay {
   /** Show or hide the window (hidden = no pet to show, or the human hid it on this device). */
   setVisible(on: boolean) {
     this.wanted = on
+    this.apply()
+  }
+
+  /** The pet steps back while a full-screen window owns its display, and comes back after (2026-12-11). */
+  setCovered(covered: boolean) {
+    if (covered === this.covered) return
+    this.covered = covered
+    this.apply()
+  }
+
+  /** above every window (what it was made with, or switched to since) */
+  get onTop() { return this.o.onTop }
+
+  /** the pet window's centre, in screen units; null once the window is gone */
+  centre(): Point | null {
+    if (this.win.isDestroyed()) return null
+    const [x, y] = this.win.getPosition()
+    return { x: x + OVERLAY_W / 2, y: y + OVERLAY_H / 2 }
+  }
+
+  // was: the body of setVisible, on `on` alone
+  private apply() {
+    const on = this.wanted && !this.covered
     if (this.win.isDestroyed()) return
     if (on && !this.shown) {
       this.win.showInactive()
@@ -223,6 +248,7 @@ export class Overlay {
   /** Above every window, or a plain one. Electron has no "always below": off, the pet stays where it is in the
    *  stack and the windows the human brings up cover it. */
   setOnTop(on: boolean) {
+    this.o.onTop = on
     if (this.win.isDestroyed() || !this.restacks) return
     if (on) this.win.setAlwaysOnTop(true, 'screen-saver')
     else this.win.setAlwaysOnTop(false)

@@ -5,6 +5,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { app } from 'electron'
 import { type Lang, savedLang } from '../shared/i18n'
+import { sanitizeWindowState, type WindowState } from './windowState'
 
 export interface Point { x: number, y: number }
 
@@ -18,6 +19,10 @@ export interface Settings {
   closeHinted?: boolean
   /** where the human last dropped the pet: the display (by id) and the window's top-left */
   position?: { display: number, at: Point }
+  /** the main window's size and place when it was last moved or resized (windowState.ts) */
+  window?: WindowState
+  /** macOS: "move Nemini to Applications?" was asked once (main.ts) */
+  moveAsked?: boolean
 }
 
 function file() { return join(app.getPath('userData'), 'settings.json') }
@@ -27,7 +32,8 @@ export function loadSettings(): Settings {
     const raw = JSON.parse(readFileSync(file(), 'utf8')) as Partial<Settings>
     const p = raw.position
     const position = p && Number.isFinite(p.display) && Number.isFinite(p.at?.x) && Number.isFinite(p.at?.y) ? p : undefined
-    return { petVisible: raw.petVisible !== false, petOnTop: raw.petOnTop !== false, position, closeHinted: raw.closeHinted === true, lang: savedLang(raw.lang) }
+    // was: without window and moveAsked
+    return { petVisible: raw.petVisible !== false, petOnTop: raw.petOnTop !== false, position, closeHinted: raw.closeHinted === true, lang: savedLang(raw.lang), window: sanitizeWindowState(raw.window), moveAsked: raw.moveAsked === true }
   }
   catch {
     return { petVisible: true }

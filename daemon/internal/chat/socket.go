@@ -40,6 +40,9 @@ type Options struct {
 	State func(State, string)
 	// PingEvery defaults to 30 s, the web client's interval.
 	PingEvery time.Duration
+	// Ping builds each ping frame; nil or an empty answer = the bare {"type":"ping"} (2026-12-11: the
+	// daemon adds what it knows of the human — `visible`, `idle_s` — the fields the web client's ping carries).
+	Ping func() []byte
 	// Dial overrides the dial (tests); nil = websocket.Dial.
 	Dial func(ctx context.Context, url string, opts *websocket.DialOptions) (*websocket.Conn, *http.Response, error)
 }
@@ -110,7 +113,14 @@ func once(ctx context.Context, o Options, opened func()) (State, string) {
 				return
 			case <-t.C:
 				wctx, wcancel := context.WithTimeout(pctx, 10*time.Second)
-				_ = conn.Write(wctx, websocket.MessageText, []byte(`{"type":"ping"}`))
+				// was: always []byte(`{"type":"ping"}`)
+				frame := []byte(`{"type":"ping"}`)
+				if o.Ping != nil {
+					if f := o.Ping(); len(f) > 0 {
+						frame = f
+					}
+				}
+				_ = conn.Write(wctx, websocket.MessageText, frame)
 				wcancel()
 			}
 		}

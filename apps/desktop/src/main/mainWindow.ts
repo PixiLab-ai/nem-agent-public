@@ -11,8 +11,9 @@
 // browser — that's also where the parts that need a browser session live (keys, billing, the
 // danger zone). Mic and notifications are granted to the Nemini origin only.
 import { present } from './inactive'
-import { BrowserWindow, type Session, session, shell } from 'electron'
+import { BrowserWindow, screen, type Session, session, shell } from 'electron'
 import { originOf, sameSite } from './origin'
+import { debounce, windowPlace, type WindowState } from './windowState'
 
 /** Every Nemini API the web app calls lives under this path (swarm, the UI prefs, the memory graph). */
 const API_PATH = '/_special/rest/Pixi/api/'
@@ -36,6 +37,30 @@ export interface MainWindowOptions {
   noExternal?: boolean
   /** the site's links into the app itself (`nemini-app://settings`), Ctrl+, and Ctrl+Q: what to do */
   onAppLink?: (what: string) => void
+  /** the bundled page shown when the site can't be loaded (dist/offline/index.html), and the app's language for it */
+  failPage?: string
+  lang?: string
+  /** the size and place the window had last time (settings.json `window`), and where to keep the new ones */
+  saved?: WindowState
+  onBounds?: (s: WindowState) => void
+}
+
+/** ERR_ABORTED: a load we stopped ourselves (a link sent to the browser) or one replaced by the next. Not a failure. */
+const ERR_ABORTED = -3
+/** The site is asked again after these waits, the last one repeating, while the "can't be reached" page shows. */
+const PROBE_WAITS_MS = [5_000, 10_000, 20_000, 30_000]
+/** Saving the window's place waits for a move or a resize to settle. */
+const BOUNDS_SAVE_MS = 500
+
+/** what puts the site back in a window: its own retry while the "can't be reached" page shows, a plain reload otherwise */
+const reloaders = new WeakMap<BrowserWindow, () => void>()
+
+/** Reload the site in the window (the key came or went): never the bundled error page itself. */
+export function reloadSite(win: BrowserWindow) {
+  if (win.isDestroyed()) return
+  const r = reloaders.get(win)
+  if (r) r()
+  else win.webContents.reload()
 }
 
 /** The chat socket is ws(s)://; for "is it the site" it's the same host as http(s)://. */
@@ -88,9 +113,15 @@ export function siteSession(o: MainWindowOptions): Session {
 
 export function createMainWindow(o: MainWindowOptions): BrowserWindow {
   const ses = siteSession(o)
+  // was: width 1180, height 820, centred, every time. Now the size and place it had last time, when that
+  // place is still on a display (windowState.ts); never saved = those same numbers, centred.
+  let place = windowPlace(undefined, [])
+  try { place = windowPlace(o.saved, screen.getAllDisplays().map(d => d.workArea)) }
+  catch { /* no display list: the defaults */ }
   const win = new BrowserWindow({
-    width: 1180,
-    height: 820,
+    width: place.width,
+    height: place.height,
+    ...(place.x !== undefined && place.y !== undefined ? { x: place.x, y: place.y } : {}),
     minWidth: 380,
     minHeight: 520,
     show: false,
@@ -106,7 +137,28 @@ export function createMainWindow(o: MainWindowOptions): BrowserWindow {
       spellcheck: true,
     },
   })
-  win.once('ready-to-show', () => present(win))
+  // was: win.once('ready-to-show', () => present(win))
+  win.once('ready-to-show', () => {
+    present(win)
+    if (o.saved?.maximized) win.maximize()
+  })
+
+  // The window's size and place, kept for next time: the normal bounds (what it goes back to from
+  // maximized), never a full-screen or minimized moment.
+  if (o.onBounds) {
+    const keep = debounce(() => {
+      if (win.isDestroyed() || win.isFullScreen() || win.isMinimized()) return
+      try {
+        const b = win.getNormalBounds()
+        o.onBounds?.({ x: b.x, y: b.y, width: b.width, height: b.height, ...(win.isMaximized() ? { maximized: true } : {}) })
+      }
+      catch { /* the window is going away */ }
+    }, BOUNDS_SAVE_MS)
+    // 'move' and 'resize' fire on every system ('moved' / 'resized' are macOS and Windows only)
+    for (const ev of ['move', 'resize', 'maximize', 'unmaximize'] as const) win.on(ev as 'move', keep)
+    win.on('close', () => keep.flush())
+    win.on('closed', () => keep.cancel())
+  }
 
   // The page stays on the Nemini site; when the page itself would leave it (outside links, Stripe
   // checkout), the human's own browser opens instead. Only the page: iframes (captchas, payment
@@ -130,6 +182,8 @@ export function createMainWindow(o: MainWindowOptions): BrowserWindow {
   const appLink = (url: string): boolean => {
     const m = /^nemini-app:\/*([a-z-]+)/i.exec(url)
     if (!m) return false
+    // the "can't be reached" page's Retry (src/offline): only while that page shows
+    if (m[1].toLowerCase() === 'retry') { if (failed) retry(); return true }
     o.onAppLink?.(m[1].toLowerCase())
     return true
   }
@@ -158,7 +212,58 @@ export function createMainWindow(o: MainWindowOptions): BrowserWindow {
   })
   win.webContents.on('will-attach-webview', e => e.preventDefault())
 
+  // --- when the site can't be loaded (2026-12-11) ---------------------------------------------
+  // The window is the live site, so offline, a name that doesn't resolve or a refused connection
+  // left it blank, with nothing to press. Now the bundled page (src/offline) says what failed and
+  // offers Retry, and the app asks the site again by itself and opens it when it answers.
   // was: `${o.base}/me` alone
-  void win.loadURL(o.locale ? `${o.base}/l/${o.locale}/me` : `${o.base}/me`)
+  const home = o.locale ? `${o.base}/l/${o.locale}/me` : `${o.base}/me`
+  let failed = false
+  let wanted = home // what Retry loads: the page that failed, when it was the site's
+  let probe: NodeJS.Timeout | null = null
+  let tries = 0
+  const stopProbe = () => { if (probe) clearTimeout(probe); probe = null }
+  const load = (url: string) => { win.loadURL(url).catch(() => { /* did-fail-load says it, with the reason */ }) }
+  function retry() {
+    stopProbe()
+    if (!win.isDestroyed()) load(wanted)
+  }
+  const askAgain = () => {
+    stopProbe()
+    probe = setTimeout(() => {
+      probe = null
+      if (win.isDestroyed() || !failed) return
+      // any answer under 500 means the site is there again (a network error rejects instead)
+      ses.fetch(wanted, { method: 'HEAD', cache: 'no-store' })
+        .then((r) => { if (!win.isDestroyed() && failed) { if (r.status < 500) retry(); else askAgain() } })
+        .catch(() => { if (!win.isDestroyed() && failed) askAgain() })
+    }, PROBE_WAITS_MS[Math.min(tries++, PROBE_WAITS_MS.length - 1)])
+  }
+  win.webContents.on('did-fail-load', (_e, code, description, url, isMainFrame) => {
+    if (!isMainFrame || code === ERR_ABORTED) return
+    if (!/^https?:/i.test(url)) return // our own bundled page: there is nothing behind it to fall back to
+    console.error(`[nem] the window couldn't load ${originOf(url) || 'the site'}: ${description} (${code})`)
+    if (!o.failPage) return
+    if (sameSite(url, o.base)) wanted = url
+    if (!failed) tries = 0
+    failed = true
+    let site = o.base
+    try { site = new URL(o.base).host }
+    catch { /* shown as given */ }
+    win.loadFile(o.failPage, { query: { lang: o.lang || 'en', site, why: description, code: String(code) } })
+      .then(() => { if (failed) askAgain() })
+      .catch(() => { /* the bundled page is missing: the window stays as it was before this existed */ })
+  })
+  win.webContents.on('did-navigate', (_e, url) => {
+    if (!/^https?:/i.test(url)) return
+    // the site loaded: the error page is behind us
+    failed = false
+    wanted = home
+    stopProbe()
+  })
+  win.on('closed', stopProbe)
+  reloaders.set(win, () => { if (failed) retry(); else win.webContents.reload() })
+
+  load(home)
   return win
 }

@@ -22,7 +22,17 @@ their own.
 - **No open ports.** The app and `nemd` talk over a channel only your user account can open (a
   Unix socket, a named pipe on Windows). Nothing listens on the network.
 - **Presence.** Your companion's live connection is open only while you're active at the computer — not while
-  it's idle, locked or asleep.
+  it's idle, locked or asleep. While it is open, the app tells the server how many seconds ago you
+  last touched the keyboard or the mouse (a number, nothing about what you did), so the server
+  knows whether to notify your phone instead. On Linux the app asks the system whether your
+  session is locked (`loginctl`, the lock flag only).
+- **The pet and full-screen windows** (Linux, X11). To step back while a full-screen window is in
+  use on its screen, the app reads whether the window in use is full screen and where it is —
+  never its title, its app or its content. Nothing of it leaves your computer.
+- **Logs.** The app keeps a log file on your computer (`logs/app.log` in its data folder, next to
+  `nemd.log`; Settings → About → Open the logs folder): what it prints while running, and the
+  details of a crash. It never holds your key or a page's content, and it is never sent anywhere —
+  you choose whether to send it with a bug report.
 - **Their desktop's folder** (nothing until you choose a folder in the app's settings): the app
   downloads their Nemini desktop into that folder and sends what you add, change, rename or
   delete in it — that folder only, never anything outside it. Their own files (personality,

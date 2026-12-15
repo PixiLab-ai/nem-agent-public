@@ -455,3 +455,42 @@ func TestPeekSwitch(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 }
+
+// Her socket's ping says how long since the human's last input once the shell gave a number, and
+// stays the bare ping (nil) while it never did (2026-12-11).
+func TestPingJSON(t *testing.T) {
+	now := time.Now()
+	if b := pingJSON(0, time.Time{}, now); b != nil {
+		t.Fatalf("no number from the shell must mean the bare ping, got %s", b)
+	}
+	var f struct {
+		Type    string `json:"type"`
+		Visible bool   `json:"visible"`
+		IdleS   int    `json:"idle_s"`
+	}
+	if err := json.Unmarshal(pingJSON(12, now.Add(-30*time.Second), now), &f); err != nil {
+		t.Fatal(err)
+	}
+	if f.Type != "ping" || !f.Visible || f.IdleS != 42 {
+		t.Fatalf("12 s said 30 s ago = %+v, want ping / visible / 42", f)
+	}
+}
+
+// presence.set takes idle_s, and forgets the number when a later call has none.
+func TestPresenceIdleSeconds(t *testing.T) {
+	ts := httptest.NewServer(http.NotFoundHandler())
+	defer ts.Close()
+	sh, d, _ := startDaemon(t, ts)
+	if r := sh.call(t, "presence.set", map[string]any{"state": "active", "idle_s": 7}); r.Error != nil {
+		t.Fatalf("presence.set with idle_s refused: %+v", r.Error)
+	}
+	if b := d.pingFrame(); !strings.Contains(string(b), `"idle_s":7`) && !strings.Contains(string(b), `"idle_s":8`) {
+		t.Fatalf("ping after idle_s 7 = %s", b)
+	}
+	if r := sh.call(t, "presence.set", map[string]string{"state": "active"}); r.Error != nil {
+		t.Fatalf("presence.set refused: %+v", r.Error)
+	}
+	if b := d.pingFrame(); b != nil {
+		t.Fatalf("a call with no number must bring the bare ping back, got %s", b)
+	}
+}

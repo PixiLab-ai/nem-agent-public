@@ -12,11 +12,13 @@
 //   electron . --background         no window at start, just the pet and the tray (how login starts it)
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { app, type BrowserWindow, dialog, Menu, Notification, shell } from 'electron'
+import { app, type BrowserWindow, dialog, Menu, Notification, screen, shell } from 'electron'
 import { autostartEnabled, BACKGROUND_FLAG, setAutostart } from './autostart'
 import { Demo } from './demo'
 import { inactive, present } from './inactive'
-import { createMainWindow } from './mainWindow'
+import { FullscreenWatch } from './fullscreen'
+import { logsDir, startLog } from './log'
+import { createMainWindow, reloadSite } from './mainWindow'
 import { type Companion, Nemd, NemdError, type NemdStatus, nemdBinary } from './nemd'
 import { notifyFrame } from './notify'
 import { Overlay } from './overlay'
@@ -27,6 +29,7 @@ import { type Presence, PresenceWatch } from './presence'
 import { loadSettings, saveSettings, type Settings } from './settings'
 import { AppTray } from './tray'
 import { startUpdates, type Updates } from './updater'
+import { isNewer } from './versions'
 import { type Lang, pickLang, savedLang, SITE_LOCALES, type T, translator } from '../shared/i18n'
 
 const VERSION = app.getVersion()
@@ -67,6 +70,9 @@ const DEV = !app.isPackaged
 if (DEV) app.setPath('userData', join(app.getPath('appData'), 'Nemini-dev'))
 if (DEMO) app.setPath('userData', join(app.getPath('userData'), 'demo'))
 if (process.platform === 'win32') app.setAppUserModelId('ai.nemini.desktop')
+// the app's own log file (logs/app.log beside nemd.log), now that the data folder is final: the console
+// is mirrored into it and a fault of the main process is written with its stack (log.ts)
+if (!RELAUNCHING) startLog(VERSION)
 
 const dist = join(__dirname, '..')
 // packaged, the assets are unpacked next to the archive (electron-builder.yml asarUnpack): the
@@ -80,6 +86,8 @@ let settings: Settings = { petVisible: true }
 let quitting = false
 let main: BrowserWindow | null = null
 let overlay: Overlay | null = null
+/** Linux X11: watches for a full-screen window on the pet's display (fullscreen.ts) */
+let fullscreen: FullscreenWatch | null = null
 let tray: AppTray | null = null
 let demo: Demo | null = null
 let nemd: Nemd | null = null
@@ -91,6 +99,8 @@ let petInfo: PetInfo | null = null
 let companions: Companion[] = []
 let presence: PresenceWatch | null = null
 let reconnectMs = 1000
+/** said once per run: a newer nemd than this app's was found running and kept */
+let keptNewerNemd = false
 /** this computer's key and the site it belongs to (from nemd); the window signs its API calls with it */
 let key: { key: string, base: string } | null = null
 /** the shell's language (the system's, if the app has it): set once the app is ready */
@@ -280,6 +290,7 @@ function openPrefs() {
       checkUpdates: async () => (updates ? updates.check() : 'unavailable'),
       installUpdate: () => updates?.install(),
       openSource: () => void shell.openExternal(SOURCE_URL),
+      openLogs: () => void shell.openPath(logsDir()),
       signOut: () => void unpair(),
       pair: pairWindow,
       setPeek: async (on) => {
@@ -393,6 +404,7 @@ function setPetOnTop(on: boolean) {
   if (overlay && !overlay.restacks) {
     overlay.destroy()
     const fresh = overlay = makeOverlay()
+    fullscreen?.forget() // the new window starts shown; the next look hides it again if a full-screen window is still there
     void fresh.ready.then(() => {
       if (overlay !== fresh) return
       if (petInfo) fresh.send('overlay:info', { ...petInfo, owner: companionName() })
@@ -427,6 +439,12 @@ function showMain() {
         if (what === 'settings') openPrefs()
         if (what === 'quit') app.quit()
       },
+      // the page shown when the site can't be loaded, in the app's language
+      failPage: join(dist, 'offline/index.html'),
+      lang,
+      // the window opens where and as big as it was left
+      saved: settings.window,
+      onBounds: (w) => { settings.window = w; saveSettings(settings) },
     })
     main.on('close', (e) => {
       if (quitting) return
@@ -448,7 +466,8 @@ function showMain() {
 
 /** The window's sign-in follows the key: reload it when the key comes or goes. */
 function reloadMain() {
-  if (main && !main.isDestroyed()) main.webContents.reload()
+  // was: main.webContents.reload() — which, with the "can't be reached" page showing, reloaded that page
+  if (main && !main.isDestroyed()) reloadSite(main)
 }
 
 async function refreshKey() {
@@ -616,7 +635,14 @@ async function connectNemd() {
   if (!nemd) return
   try {
     status = await nemd.start()
-    if (app.isPackaged && !nemd.ours && status.version !== VERSION) {
+    // was: any other version was replaced, a newer one too. A NEWER nemd is kept (2026-12-11): it was
+    // started by a newer copy of the app (a download run beside the installed one), and stopping it for
+    // an older one would take that copy's daemon away and go back in time on what it wrote.
+    if (app.isPackaged && !nemd.ours && status.version !== VERSION && isNewer(status.version, VERSION)) {
+      if (!keptNewerNemd) console.log(`[nem] nemd ${status.version} running, newer than this app's ${VERSION}: kept`)
+      keptNewerNemd = true
+    }
+    else if (app.isPackaged && !nemd.ours && status.version !== VERSION) {
       // an nemd of another version still running (from before an update): stop it; the
       // disconnect brings us back here, and this time ours starts
       console.log(`[nem] nemd ${status.version} running, this app ships ${VERSION}: replacing it`)
@@ -625,7 +651,8 @@ async function connectNemd() {
     }
     reconnectMs = 1000
     nemdProblem = ''
-    if (presence?.current) status = await nemd.call<NemdStatus>('presence.set', { state: presence.current })
+    // was: { state: presence.current }
+    if (presence?.current) status = await nemd.call<NemdStatus>('presence.set', presenceParams(presence.current, presence.idle))
     await refreshKey()
     await refreshCompanions()
     await refreshPet()
@@ -637,6 +664,11 @@ async function connectNemd() {
     reconnectMs = Math.min(reconnectMs * 2, 30_000)
   }
   refresh()
+}
+
+/** what presence.set carries: the state, and the idle seconds when the OS gave them */
+function presenceParams(state: Presence, idleS: number | null): { state: Presence, idle_s?: number } {
+  return idleS === null ? { state } : { state, idle_s: idleS }
 }
 
 function startNemd(): boolean {
@@ -654,10 +686,15 @@ function startNemd(): boolean {
     refresh()
     setTimeout(() => void connectNemd(), reconnectMs)
   })
-  presence = new PresenceWatch((p: Presence) => {
-    nemd?.call<NemdStatus>('presence.set', { state: p })
+  // was: presence.set { state } alone. idle_s (2026-12-11): the seconds since the last input, which nemd
+  // puts in her socket's ping; an nemd from before it ignores the field.
+  presence = new PresenceWatch((p: Presence, idleS: number | null) => {
+    nemd?.call<NemdStatus>('presence.set', presenceParams(p, idleS))
       .then((st) => { status = st; refresh() })
       .catch(() => { /* not connected yet: connectNemd sends it */ })
+  }, (idleS: number) => {
+    // still active: only the number moves — no refresh (the tray's menu must not be rebuilt every 15 s)
+    void nemd?.call('presence.set', presenceParams('active', idleS)).catch(() => {})
   })
   presence.start()
   return true
@@ -683,6 +720,54 @@ function productionMenu() {
   ]))
 }
 
+/**
+ * The pet steps back while a full-screen window is in use on its display (a game, a film), and comes
+ * back after. Linux X11 only for now; asked only while the pet is on screen and above the other
+ * windows; any doubt leaves the pet as it is (fullscreen.ts).
+ */
+function watchFullscreen() {
+  fullscreen = new FullscreenWatch({
+    wanted: () => !!overlay && overlay.visible && overlay.onTop,
+    where: () => {
+      const pet = overlay?.centre()
+      if (!pet) return null
+      return { pet, displays: screen.getAllDisplays().map(d => d.bounds), scale: screen.getPrimaryDisplay().scaleFactor || 1 }
+    },
+    onChange: (covered) => {
+      console.log(`[nem] a full-screen window ${covered ? 'is in use on the pet\'s display: the pet steps back' : 'left the pet\'s display: the pet is back'}`)
+      overlay?.setCovered(covered)
+    },
+    onGiveUp: why => console.log(`[nem] full-screen watch off for this run (${why}): the pet stays above full-screen windows`),
+  })
+  fullscreen.start()
+}
+
+/**
+ * macOS: an app run from the disk image or from Downloads can't update itself (the system runs it
+ * from a read-only, randomised place). Asked once, on a packaged build only; "Not now" is remembered.
+ * Returns true when the app is moving (it restarts from Applications).
+ */
+async function offerMoveToApplications(): Promise<boolean> {
+  if (process.platform !== 'darwin' || !app.isPackaged || settings.moveAsked) return false
+  try {
+    if (app.isInApplicationsFolder()) return false
+    settings.moveAsked = true
+    saveSettings(settings)
+    const { response } = await dialog.showMessageBox({
+      type: 'question', title: 'Nemini', buttons: [t('dialog.move_yes'), t('dialog.move_no')], defaultId: 0, cancelId: 1,
+      message: t('dialog.move_q'),
+      detail: t('dialog.move_detail'),
+    })
+    if (response !== 0) return false
+    return app.moveToApplicationsFolder()
+  }
+  catch (e) {
+    console.error('[nem] move to Applications:', (e as Error).message)
+    dialog.showErrorBox('Nemini', t('dialog.move_failed', { error: (e as Error).message }))
+    return false
+  }
+}
+
 async function start() {
   // was: lang = pickLang(app.getLocale()), before the settings were read
   settings = loadSettings()
@@ -690,6 +775,7 @@ async function start() {
   t = translator(lang)
   productionMenu()
   overlay = makeOverlay()
+  watchFullscreen()
   tray = new AppTray(join(assets, 'tray.png'), { status: statusLine(), paired: false, petVisible: settings.petVisible, autostart: !DEMO && safeAutostartEnabled(), demo: DEMO, companions: [] }, {
     open: showMain,
     settings: openPrefs,
@@ -716,6 +802,7 @@ async function start() {
     demo.start()
     return
   }
+  if (await offerMoveToApplications()) return // moving restarts the app from its new place
   // nemd first: the window opens on the site nemd is paired with, signed with its key
   if (startNemd()) await connectNemd()
   // started at login: just the pet and the tray, unless there's nothing to show yet
@@ -745,6 +832,7 @@ else {
     quitting = true
     demo?.stop()
     presence?.stop()
+    fullscreen?.stop()
     if (nemd) {
       void nemd.call('presence.set', { state: 'away' }, 1000).catch(() => {})
       nemd.stop()
