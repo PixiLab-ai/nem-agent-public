@@ -55,6 +55,7 @@ var forwarded = map[string]bool{
 
 // Daemon is the state behind the IPC methods.
 type Daemon struct {
+	sky     skyLink
 	version string
 	keys    keychain.Store
 	save    Saver
@@ -400,6 +401,8 @@ func (d *Daemon) status() Status {
 // Handle serves one IPC request.
 func (d *Daemon) Handle(ctx context.Context, c *ipc.Conn, method string, params json.RawMessage) (any, error) {
 	switch method {
+	case "sky.open", "sky.reply", "sky.stop":
+		return d.skyIPC(ctx, c, method, params)
 	case "status":
 		return d.status(), nil
 
@@ -754,6 +757,7 @@ func hasCompanion(list []api.Companion, uuid string) bool {
 // unpair forgets the key on this device. Revoking it on the site is the shell's job (DELETE
 // /keys/:key_uuid with the page's session, before it calls this) or the human's, from Settings.
 func (d *Daemon) unpair(_ context.Context) (any, error) {
+	d.sky.stop(nil)
 	d.mu.Lock()
 	base := d.cfg.Base
 	cfg := *d.cfg

@@ -2,6 +2,11 @@
 // in that order). The pet's species, rarities, stats and pet counts are the web client's own
 // translations, so the desktop pet and the web say the same thing. {{name}} = a value.
 export const STRINGS: Record<string, readonly [string, string, string, string, string, string]> = {
+  "sky.stop": ["Stop sharing", "Arrêter le partage", "Freigabe beenden", "停止共享", "Dejar de compartir", "共有を停止"],
+  "sky.display": ["Screen {{n}}", "Écran {{n}}", "Bildschirm {{n}}", "屏幕 {{n}}", "Pantalla {{n}}", "画面 {{n}}"],
+  "sky.question": ["Share a screen with {{name}}?", "Partager un écran avec {{name}} ?", "Bildschirm mit {{name}} teilen?", "与 {{name}} 共享屏幕？", "¿Compartir pantalla con {{name}}?", "{{name}} に画面を共有しますか？"],
+  "sky.detail": ["NemSky can request snapshots of the entire selected display until you stop sharing. Read-only.", "NemSky peut demander des captures de tout l’écran choisi jusqu’à l’arrêt du partage. Lecture seule.", "Bis zum Ende der Freigabe kann NemSky Bilder des gesamten ausgewählten Bildschirms anfordern. Nur Ansicht.", "在停止共享前，NemSky 可请求所选屏幕的完整截图。仅供查看。", "NemSky puede solicitar capturas de toda la pantalla elegida hasta que dejes de compartir. Solo lectura.", "共有を停止するまで NemSky は選択した画面全体のスクリーンショットを要求できます。閲覧のみです。"],
+  "sky.failed": ["Cannot share this screen. Check screen recording permissions and the connection.", "Partage impossible. Vérifiez les autorisations de capture et la connexion.", "Freigabe nicht möglich. Prüfe Aufnahmeberechtigung und Verbindung.", "无法共享。请检查录屏权限和连接。", "No se puede compartir. Revisa los permisos de captura y la conexión.", "画面を共有できません。画面収録の権限と接続を確認してください。"],
   "status.demo": ["Demo mode", "Mode démo", "Demomodus", "演示模式", "Modo demo", "デモモード"],
   "status.starting": ["Starting…", "Démarrage…", "Wird gestartet…", "正在启动…", "Iniciando…", "起動中…"],
   "status.no_daemon": ["Pet unavailable (background service not running)", "Animal indisponible (le service d'arrière-plan ne tourne pas)", "Haustier nicht verfügbar (Hintergrunddienst läuft nicht)", "宠物不可用（后台服务未运行）", "Mascota no disponible (el servicio en segundo plano no está en marcha)", "ペットを表示できません（バックグラウンドサービスが動いていません）"],

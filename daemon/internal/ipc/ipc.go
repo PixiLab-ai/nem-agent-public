@@ -115,6 +115,8 @@ func (s *Server) Serve(ctx context.Context) error {
 }
 
 func (s *Server) serveConn(ctx context.Context, c *Conn) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	defer func() {
 		s.mu.Lock()
 		delete(s.conns, c)
@@ -165,6 +167,9 @@ type Conn struct {
 	wmu        sync.Mutex
 	subscribed atomic.Bool
 }
+
+// Push sends a private event only to the requesting shell.
+func (c *Conn) Push(ev Event) error { return c.write(ev) }
 
 // Subscribe makes this connection receive events.
 func (c *Conn) Subscribe() { c.subscribed.Store(true) }

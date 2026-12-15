@@ -30,6 +30,7 @@ import { loadSettings, saveSettings, type Settings } from './settings'
 import { AppTray } from './tray'
 import { startUpdates, type Updates } from './updater'
 import { isNewer } from './versions'
+import { SkyShare } from './sky'
 import { type Lang, pickLang, savedLang, SITE_LOCALES, type T, translator } from '../shared/i18n'
 
 const VERSION = app.getVersion()
@@ -90,6 +91,7 @@ let overlay: Overlay | null = null
 let fullscreen: FullscreenWatch | null = null
 let tray: AppTray | null = null
 let demo: Demo | null = null
+let sky: SkyShare | undefined
 let nemd: Nemd | null = null
 let nemdProblem = ''
 let status: NemdStatus | null = null
@@ -148,6 +150,7 @@ function refresh() {
   const resumeIn = peekPaused() ? new Date(status!.peek!.paused_until!).getTime() - Date.now() + 1000 : 0
   if (resumeIn > 0) peekResumeTimer = setTimeout(refresh, Math.min(resumeIn, 2 ** 31 - 1))
   tray?.update({
+    sharing: sky?.active,
     status: statusLine(),
     paired: !!status?.paired,
     petVisible: settings.petVisible,
@@ -431,7 +434,19 @@ function showMain() {
       // always said: the site remembers the last language it was opened in, so "the system's" must name it too
       // (seen 2026-12-08: back from French to the system's, the window stayed French)
       locale: SITE_LOCALES[lang],
-      userAgentTag: `NeminiDesktop/${VERSION}`,
+      userAgentTag: `NeminiDesktop/${VERSION} NemSky/1`,
+      onSky: (id, ticket) => {
+        if (!nemd || !main?.isVisible() || !key || key.base !== site || sky?.active) return
+        const person = companions.find(c => c.uuid === id)
+        if (!person) return
+        sky = new SkyShare(nemd, t, () => {
+          refresh()
+          // The remote page has no preload. Only tell it to release this share.
+          if (!sky?.active && main && !main.isDestroyed())
+            void main.webContents.executeJavaScript("window.dispatchEvent(new Event('nemsky-ended'))").catch(() => {})
+        })
+        void sky.open(main, id, ticket, person.name)
+      },
       // a key is only ever sent to the site it was made on
       key: () => (key && key.base === site ? key.key : null),
       noExternal: argv.includes('--no-external'),
@@ -447,6 +462,7 @@ function showMain() {
       onBounds: (w) => { settings.window = w; saveSettings(settings) },
     })
     main.on('close', (e) => {
+      sky?.stop()
       if (quitting) return
       e.preventDefault()
       main?.hide() // the app lives on in the background, with the pet
@@ -581,6 +597,9 @@ async function forgetDeadKey(code: string) {
 
 function onNemdEvent(event: string, data: Record<string, unknown>) {
   switch (event) {
+    case 'sky':
+      void sky?.handle(data as unknown as Parameters<SkyShare['handle']>[0])
+      break
     case 'chat': {
       overlay?.send('overlay:frame', data)
       if (data.type === 'pet' && (data.kind === 'hatch' || data.kind === 'update') && data.pet) {
@@ -618,6 +637,7 @@ function onNemdEvent(event: string, data: Record<string, unknown>) {
       break
     case 'paired':
     case 'unpaired':
+      sky?.stop()
       void (async () => {
         status = await nemd!.call<NemdStatus>('status')
         const had = key?.key
@@ -682,6 +702,7 @@ function startNemd(): boolean {
   }
   nemd.on('event', onNemdEvent)
   nemd.on('disconnected', () => {
+    sky?.stop()
     status = null
     refresh()
     setTimeout(() => void connectNemd(), reconnectMs)
@@ -689,6 +710,7 @@ function startNemd(): boolean {
   // was: presence.set { state } alone. idle_s (2026-12-11): the seconds since the last input, which nemd
   // puts in her socket's ping; an nemd from before it ignores the field.
   presence = new PresenceWatch((p: Presence, idleS: number | null) => {
+    if (p === 'locked' || p === 'away') sky?.stop()
     nemd?.call<NemdStatus>('presence.set', presenceParams(p, idleS))
       .then((st) => { status = st; refresh() })
       .catch(() => { /* not connected yet: connectNemd sends it */ })
@@ -778,6 +800,7 @@ async function start() {
   watchFullscreen()
   tray = new AppTray(join(assets, 'tray.png'), { status: statusLine(), paired: false, petVisible: settings.petVisible, autostart: !DEMO && safeAutostartEnabled(), demo: DEMO, companions: [] }, {
     open: showMain,
+    stopSharing: () => sky?.stop(),
     settings: openPrefs,
     togglePet: (on) => { settings.petVisible = on; saveSettings(settings); refresh() },
     toggleAutostart: (on) => {
@@ -830,6 +853,7 @@ else {
   app.on('window-all-closed', () => { /* stay in the tray */ })
   app.on('before-quit', () => {
     quitting = true
+    sky?.stop()
     demo?.stop()
     presence?.stop()
     fullscreen?.stop()

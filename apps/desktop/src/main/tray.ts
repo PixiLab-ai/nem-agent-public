@@ -4,6 +4,7 @@ import { Menu, nativeImage, Tray } from 'electron'
 import type { T } from '../shared/i18n'
 
 export interface TrayState {
+  sharing?: boolean
   /** one line on what the app is doing ("Connected", "Not paired", …) */
   status: string
   paired: boolean
@@ -20,6 +21,7 @@ export interface TrayState {
 }
 
 export interface TrayActions {
+  stopSharing: () => void
   open: () => void
   /** the app's own settings window */
   settings: () => void
@@ -57,6 +59,7 @@ export class AppTray {
     const s = this.state
     const menu = Menu.buildFromTemplate([
       { label: s.status, enabled: false },
+      ...(s.sharing ? [{ label: 'NemSky · ' + this.t('sky.stop'), click: () => this.act.stopSharing() }] : []),
       ...(s.update ? [{ label: this.t('tray.update', { version: s.update }), click: () => this.act.installUpdate() }] : []),
       { type: 'separator' },
       { label: this.t('tray.open'), enabled: !s.demo, click: () => this.act.open() },

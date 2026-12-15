@@ -38,6 +38,12 @@ their own.
   delete in it — that folder only, never anything outside it. Their own files (personality,
   avatar…) only come down. Files they delete go to a local trash first; many deletes at once wait
   for your yes. Choosing **Stop syncing** keeps the files and stops the sync.
+- **NemSky screen sharing** is optional on supported sites. After you pick a display, Nemini
+  can request a still image and a crop to answer a question or mark a control. The system may
+  generate thumbnails of all displays locally. Only the chosen display is sent over the paired
+  connection. The app keeps the latest still in memory for up to 30 seconds. Text derived from
+  it can reach your configured chat provider and appear in conversation history. Use the
+  sharing bar or tray to stop. Sharing ends on disconnect. NemSky cannot click or type.
 - **Peek** (off by default; the app's settings). It reads which app is in front, how long it stays
   there and whether it's full screen — never a window's title, a web address, a file name, the
   screen, the clipboard or what you type. On your computer the app turns that into a kind of thing

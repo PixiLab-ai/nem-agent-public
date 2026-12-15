@@ -108,6 +108,14 @@ func (c *Client) PetPeek(ctx context.Context, companion string, report any) (Pee
 // ChatURL is the companion's chat socket, as the web client opens it (`_` carries the time
 // zone so her clock speaks local time).
 func (c *Client) ChatURL(companion, tz string) (string, error) {
+	return c.socketURL(companion, tz, "/chat/ws")
+}
+
+func (c *Client) SkyURL(companion string) (string, error) {
+	return c.socketURL(companion, "", "/sky/ws")
+}
+
+func (c *Client) socketURL(companion, tz, path string) (string, error) {
 	u, err := url.Parse(c.Base)
 	if err != nil {
 		return "", err
@@ -120,8 +128,8 @@ func (c *Client) ChatURL(companion, tz string) (string, error) {
 	default:
 		return "", fmt.Errorf("api: base %q is not http(s)", c.Base)
 	}
-	u.Path = Prefix + "/companions/" + companion + "/chat/ws"
-	u.RawPath = Prefix + "/companions/" + url.PathEscape(companion) + "/chat/ws"
+	u.Path = Prefix + "/companions/" + companion + path
+	u.RawPath = Prefix + "/companions/" + url.PathEscape(companion) + path
 	u.RawQuery = url.Values{"_": {tz}}.Encode()
 	return u.String(), nil
 }

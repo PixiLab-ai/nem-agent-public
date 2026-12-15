@@ -37,6 +37,7 @@ export interface MainWindowOptions {
   noExternal?: boolean
   /** the site's links into the app itself (`nemini-app://settings`), Ctrl+, and Ctrl+Q: what to do */
   onAppLink?: (what: string) => void
+  onSky?: (companion: string, ticket: string) => void
   /** the bundled page shown when the site can't be loaded (dist/offline/index.html), and the app's language for it */
   failPage?: string
   lang?: string
@@ -188,6 +189,12 @@ export function createMainWindow(o: MainWindowOptions): BrowserWindow {
     return true
   }
   win.webContents.on('will-navigate', (e) => {
+    const sky = /^nemini-app:\/\/sky\/([0-9a-f-]{36})\/([0-9a-f-]{36})$/.exec(e.url)
+    if (sky && e.isMainFrame && sameSite(win.webContents.getURL(), o.base)) {
+      e.preventDefault()
+      o.onSky?.(sky[1], sky[2])
+      return
+    }
     if (appLink(e.url)) { e.preventDefault(); return }
     if (e.isMainFrame && !sameSite(e.url, o.base)) { e.preventDefault(); external(e.url, 'navigate') }
   })
