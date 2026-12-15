@@ -23,7 +23,7 @@ function fixture(response) {
       this.webContents = Object.assign(new EventEmitter(), { setWindowOpenHandler() {} })
       windows.push(this)
     }
-    loadURL() {}
+    loadURL(url) { this.html = decodeURIComponent(url) }
     destroy() { this.emit('closed') }
     setIgnoreMouseEvents(on) { this.transparent = on }
     showInactive() { this.visible = true }
@@ -60,7 +60,7 @@ test('cancel never opens a link or requests a thumbnail', async () => {
   assert.equal(windows.length, 0)
 })
 
-test('selected display, cached crop and click-through ring with mixed DPI and a negative origin', async t => {
+test('selected display, cached crop and click-through pointer with mixed DPI and a negative origin', async t => {
   const { open, share, calls, windows, ask, screen } = fixture(2)
   t.after(() => share.stop())
   await open()
@@ -74,12 +74,24 @@ test('selected display, cached crop and click-through ring with mixed DPI and a 
   assert.deepEqual(calls[3], ['crop', { x: 800, y: 900, width: 640, height: 360 }])
   await ask('mark', 3)
   assert.ok(windows[1].transparent)
-  assert.equal(windows[1].opts.x + 36, -1200)
-  assert.equal(windows[1].opts.y + 36, 570)
+  assert.equal(windows[1].opts.x + 42, -1200)
+  assert.equal(windows[1].opts.y + 42, 570)
   assert.equal(calls.at(-1)[1].ok, true)
   screen.emit('display-metrics-changed')
   assert.equal(share.active, false)
   assert.equal(calls.at(-1)[0], 'sky.stop')
+})
+
+test('the arrow flips at the bottom right and never spills onto another display', async t => {
+  const { open, share, windows, ask } = fixture(2)
+  t.after(() => share.stop())
+  await open()
+  await ask('capture', 1)
+  await share.handle({ type: 'mark', id: 2, ticket: 'grant', frame: 1, x: 1, y: 1 })
+  const marker = windows[1]
+  assert.equal(marker.opts.x + marker.opts.width, 0)
+  assert.equal(marker.opts.y + marker.opts.height, 1020)
+  assert.ok(marker.html.includes('translate(83 83) scale(-1 -1)'))
 })
 
 test('Stop while the OS picker is pending drops the late image', async () => {

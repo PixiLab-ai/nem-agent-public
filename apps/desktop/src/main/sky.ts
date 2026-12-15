@@ -22,7 +22,7 @@ function jpeg(image: NativeImage) {
 // Scriptless local surfaces. No page preload, remote text or network resources.
 async function surface(html: string, x: number, y: number, width: number, height: number, stop?: () => void) {
   const win = new BrowserWindow({
-    x, y, width, height, show: false, frame: false, transparent: true, alwaysOnTop: true,
+    x, y, width, height, show: false, frame: false, transparent: true, backgroundColor: '#00000000', alwaysOnTop: true,
     focusable: false, skipTaskbar: true, resizable: false, hasShadow: false,
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, javascript: false },
   })
@@ -32,20 +32,52 @@ async function surface(html: string, x: number, y: number, width: number, height
     e.preventDefault()
     if (e.url === 'nemini-app://stop/') stop?.()
   })
-  const head = '<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'"><style>body{margin:0;display:grid;place-items:center;height:100vh;overflow:hidden;font:600 13px system-ui}</style>'
+  const head = '<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'"><style>html,body{background:transparent}body{margin:0;display:grid;place-items:center;height:100vh;overflow:hidden;font:600 13px system-ui}</style>'
   try { await win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(head + html)) }
   catch (error) { win.destroy(); throw error }
   return win
+}
+
+// The tip stays on the pixel. Flip the tail inward at display edges, and
+// keep the whole window in bounds so the window manager cannot nudge the tip.
+async function pointer(d: Display, x: number, y: number) {
+  const b = d.bounds
+  const dx = Math.min(b.width - 1, Math.round(x * b.width))
+  const dy = Math.min(b.height - 1, Math.round(y * b.height))
+  const left = Math.max(0, Math.min(dx - 42, b.width - 84))
+  const top = Math.max(0, Math.min(dy - 42, b.height - 84))
+  const sx = b.width - dx < 40 ? -1 : 1
+  const sy = b.height - dy < 40 ? -1 : 1
+  const html = `<style>
+    svg { display:block; pointer-events:none }
+    path { filter:drop-shadow(0 1px 2px #160936aa) }
+    circle { opacity:0 }
+    @media (prefers-reduced-motion:no-preference) {
+      circle { animation:ping .65s ease-out 2; transform-origin:0 0 }
+      @keyframes ping { from { transform:scale(.3);opacity:.95 } to { transform:scale(1);opacity:0 } }
+    }
+  </style>
+  <svg width="84" height="84" viewBox="0 0 84 84" xmlns="http://www.w3.org/2000/svg">
+    <defs><linearGradient id="ink" x1="0" x2="0.75" y1="0" y2="1">
+      <stop stop-color="#b39bff"/><stop offset="0.65" stop-color="#7841ef"/><stop offset="1" stop-color="#5923c6"/>
+    </linearGradient></defs>
+    <g transform="translate(${dx - left} ${dy - top}) scale(${sx} ${sy})">
+      <circle r="23" stroke="#996bff" stroke-width="2.5" fill="none"/>
+      <path d="M0 0 L28 14 Q30 15 28 16 L17 18 L23 28 Q24 30 22 31 L19 33 Q17 34 16 32 L10 21 L4 29 Q2 31 2 28 Z"
+        stroke="white" stroke-width="2.25" stroke-linejoin="round" fill="url(#ink)"/>
+    </g>
+  </svg>`
+  return surface(html, b.x + left, b.y + top, 84, 84)
 }
 
 export class SkyShare {
   private ticket = ''
   private selected?: Display
   private bar?: BrowserWindow
-  private ring?: BrowserWindow
+  private marker?: BrowserWindow
   private frame?: { id: number, image: NativeImage }
   private clearFrame?: ReturnType<typeof setTimeout>
-  private clearRing?: ReturnType<typeof setTimeout>
+  private clearMarker?: ReturnType<typeof setTimeout>
   private esc = false
   get active() { return !!this.ticket }
 
@@ -104,9 +136,9 @@ export class SkyShare {
   }
 
   private clearMark() {
-    clearTimeout(this.clearRing)
-    this.ring?.destroy()
-    this.ring = undefined
+    clearTimeout(this.clearMarker)
+    this.marker?.destroy()
+    this.marker = undefined
   }
 
   async handle(r: Request) {
@@ -148,13 +180,11 @@ export class SkyShare {
       }
       if (r.type !== 'mark') { await reply(false); return }
       this.frame = undefined
-      const b = display.bounds
-      const ring = await surface('<div style="width:28px;height:28px;border:3px solid white;border-radius:50%;box-shadow:0 0 0 4px #8a45fe,0 0 0 12px #8a45fe55"></div>',
-        b.x + Math.round(r.x * b.width) - 36, b.y + Math.round(r.y * b.height) - 36, 72, 72)
-      if (ticket !== this.ticket) { ring.destroy(); return }
-      this.ring = ring
-      ring.showInactive()
-      this.clearRing = setTimeout(() => this.clearMark(), 7000)
+      const mark = await pointer(display, r.x, r.y)
+      if (ticket !== this.ticket) { mark.destroy(); return }
+      this.marker = mark
+      mark.showInactive()
+      this.clearMarker = setTimeout(() => this.clearMark(), 7000)
       await reply(true)
     }
     catch {
