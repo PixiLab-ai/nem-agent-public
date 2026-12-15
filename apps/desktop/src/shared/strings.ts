@@ -6,6 +6,8 @@ export const STRINGS: Record<string, readonly [string, string, string, string, s
   "sky.display": ["Screen {{n}}", "Écran {{n}}", "Bildschirm {{n}}", "屏幕 {{n}}", "Pantalla {{n}}", "画面 {{n}}"],
   "sky.question": ["Share a screen with {{name}}?", "Partager un écran avec {{name}} ?", "Bildschirm mit {{name}} teilen?", "与 {{name}} 共享屏幕？", "¿Compartir pantalla con {{name}}?", "{{name}} に画面を共有しますか？"],
   "sky.detail": ["NemSky can see the entire selected display and point at controls until you stop.", "NemSky peut voir tout l’écran choisi et y montrer des éléments jusqu’à l’arrêt du partage.", "NemSky kann bis zum Ende der Freigabe den ganzen Bildschirm sehen und darauf zeigen.", "在停止共享前，NemSky 可查看整个选定屏幕并标记位置。", "NemSky puede ver toda la pantalla elegida y señalar elementos hasta que detengas el uso compartido.", "共有を停止するまで、NemSky は選択した画面全体を確認して場所を示せます。"],
+  "sky.pointOnly": ["Point only", "Pointage seul", "Nur zeigen", "仅指示", "Solo señalar", "指し示すのみ"],
+  "sky.request": ["Click & scroll (F8)", "Clic et défilement (F8)", "Klicken und scrollen (F8)", "点击和滚动 (F8)", "Clic y desplazamiento (F8)", "クリックとスクロール (F8)"],
   "sky.allow": ["Allow click and scroll requests. Press F8 to approve each one.", "Autoriser les demandes de clic et de défilement. Validez chacune avec F8.", "Klicks und Scrollen anfragen lassen. Jede Aktion mit F8 bestätigen.", "允许请求点击和滚动。按 F8 逐次确认。", "Permitir solicitudes de clic y desplazamiento. Confirma cada acción con F8.", "クリックとスクロールの要求を許可し、毎回 F8 で承認します。"],
   "sky.click": ["Click here", "Cliquer ici", "Hier klicken", "点击此处", "Hacer clic aquí", "ここをクリック"],
   "sky.scroll_down": ["Scroll down", "Défiler vers le bas", "Nach unten scrollen", "向下滚动", "Bajar", "下にスクロール"],

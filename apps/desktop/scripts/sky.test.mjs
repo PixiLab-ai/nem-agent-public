@@ -8,7 +8,8 @@ import { transformSync } from 'esbuild'
 
 const code = transformSync(readFileSync(new URL('../src/main/sky.ts', import.meta.url), 'utf8'), { loader: 'ts', format: 'cjs' }).code
 
-function fixture(response, platform = 'linux', checkboxChecked = false) {
+function fixture(response, platform = 'linux', allowInput = false) {
+  const callsOfPicker = []
   const keys = new Map()
   const cursor = { x: 40, y: 30 }
   const calls = [], windows = []
@@ -46,7 +47,14 @@ function fixture(response, platform = 'linux', checkboxChecked = false) {
   const electron = {
     BrowserWindow, screen, desktopCapturer,
     globalShortcut: { register: (k, cb) => { keys.set(k, cb); return true }, unregister: k => keys.delete(k) },
-    dialog: { showMessageBox: async () => ({ response, checkboxChecked }), showErrorBox: () => assert.fail('Unexpected error') },
+    dialog: { showMessageBox: async (_, opts) => {
+      assert.equal(opts.defaultId, 0)
+      assert.equal(opts.cancelId, 0)
+      if (!opts.buttons.includes('sky.request')) return { response }
+      assert.deepEqual([...opts.buttons], ['dialog.cancel', 'sky.pointOnly', 'sky.request'])
+      callsOfPicker.push(opts.detail)
+      return { response: allowInput === 'cancel' ? 0 : allowInput ? 2 : 1 }
+    }, showErrorBox: () => assert.fail('Unexpected error') },
   }
   const module = { exports: {} }
   runInNewContext(code, { require: name => { assert.equal(name, 'electron'); return electron }, module, clearTimeout, setTimeout, clearInterval, setInterval,
@@ -55,7 +63,7 @@ function fixture(response, platform = 'linux', checkboxChecked = false) {
   const share = new module.exports.SkyShare(daemon, k => k, () => {})
   const open = () => share.open({ isVisible: () => true }, 'companion', 'grant', 'Companion')
   const ask = (type, id, ticket = 'grant') => share.handle({ type, id, ticket, x: .25, y: .5, frame: 1 })
-  return { share, calls, windows, open, ask, screen, desktopCapturer, cursor, keys }
+  return { share, calls, windows, open, ask, screen, desktopCapturer, cursor, keys, callsOfPicker }
 }
 
 test('cancel never opens a link or requests a thumbnail', async () => {
@@ -64,6 +72,20 @@ test('cancel never opens a link or requests a thumbnail', async () => {
   assert.equal(share.active, false)
   assert.ok(calls.every(([method]) => method === 'sky.stop'))
   assert.equal(windows.length, 0)
+})
+
+test('single display offers both modes directly, cancel never grants control', async t => {
+  for (const allow of ['cancel', false, true]) {
+    const { share, calls, open, screen, callsOfPicker } = fixture(1, 'linux', allow)
+    t.after(() => share.stop())
+    const display = screen.getAllDisplays()[0]
+    screen.getAllDisplays = () => [display]
+    await open()
+    assert.equal(callsOfPicker.length, 1)
+    assert.ok(callsOfPicker[0].includes('1600×900'))
+    assert.equal(share.active, allow !== 'cancel')
+    assert.equal(calls.some(([type, p]) => type === 'sky.open' && !!p.display), allow === true)
+  }
 })
 
 test('selected display, cached crop and click-through pointer with mixed DPI and a negative origin', async t => {

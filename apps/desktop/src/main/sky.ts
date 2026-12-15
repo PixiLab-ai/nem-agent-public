@@ -145,17 +145,34 @@ export class SkyShare {
     const displays = screen.getAllDisplays()
     const choices = displays.map((d, i) => this.t('sky.display', { n: i + 1 }) + ' · ' + (d.label || d.size.width + '×' + d.size.height))
     try {
-      const { response, checkboxChecked } = await dialog.showMessageBox(win, {
-        ...(canControl() ? { checkboxLabel: this.t('sky.allow'), checkboxChecked: false } : {}),
-        type: 'question', buttons: [this.t('dialog.cancel'), ...choices], defaultId: 0, cancelId: 0,
-        message: this.t('sky.question', { name }), detail: this.t('sky.detail'), noLink: true,
-      })
-      if (this.ticket !== ticket) return
-      if (!response || !win.isVisible()) { this.stop(); return }
-      const display = this.selected = displays[response - 1]
-      this.control = canControl() && !!checkboxChecked
+      const picker = {
+        type: 'question' as const, defaultId: 0, cancelId: 0, noLink: true,
+        message: this.t('sky.question', { name }), detail: this.t('sky.detail'),
+      }
+      const cancel = this.t('dialog.cancel')
+      const offer = canControl()
+      let index = 0
+      if (!offer || displays.length !== 1) {
+        const { response } = await dialog.showMessageBox(win, { ...picker, buttons: [cancel, ...choices] })
+        if (this.ticket !== ticket) return
+        index = response - 1
+        if (!displays[index] || !win.isVisible()) { this.stop(); return }
+      }
+      // A missed checkbox used to look like a companion refusing to click.
+      // Make both modes explicit, with Cancel still the keyboard default.
+      if (offer) {
+        const { response } = await dialog.showMessageBox(win, {
+          ...picker, buttons: [cancel, this.t('sky.pointOnly'), this.t('sky.request')],
+          detail: [choices[index], picker.detail, this.t('sky.allow')].join('\n'),
+        })
+        if (this.ticket !== ticket) return
+        if ((response !== 1 && response !== 2) || !win.isVisible()) { this.stop(); return }
+        this.control = response === 2
+      }
+      const display = this.selected = displays[index]
+      if (!screen.getAllDisplays().some(d => geometry(d) === geometry(display))) { this.stop(); return }
       const b = display.workArea
-      const mode = this.control ? this.t('sky.control') : 'NemSky'
+      const mode = this.control ? this.t('sky.control') : this.t('sky.pointOnly')
       const bar = await surface('<a href="nemini-app://stop/" style="text-decoration:none;color:white;background:#992346;padding:8px 16px;border-radius:20px">● ' + mode + ' · ' + this.t('sky.stop') + '</a>',
         b.x + Math.round((b.width - 252) / 2), b.y + 8, 252, 42, this.stop)
       if (this.ticket !== ticket) { bar.destroy(); return }
