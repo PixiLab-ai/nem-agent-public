@@ -41,4 +41,5 @@ for (const f of ['index.html', 'prefs.css']) copyFileSync(resolve(root, 'src/pre
 mkdirSync(resolve(dist, 'offline'), { recursive: true })
 await esbuild({ bundle: true, platform: 'browser', format: 'iife', target: 'chrome140', sourcemap: true, logLevel: 'warning', entryPoints: [resolve(root, 'src/offline/offline.ts')], outfile: resolve(dist, 'offline/offline.js') })
 for (const f of ['index.html', 'offline.css']) copyFileSync(resolve(root, 'src/offline', f), resolve(dist, 'offline', f))
+copyFileSync(resolve(root, '../../THIRD_PARTY_NOTICES.md'), resolve(dist, 'THIRD_PARTY_NOTICES.md'))
 console.log('built', dist)

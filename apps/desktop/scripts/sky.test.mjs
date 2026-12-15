@@ -8,12 +8,16 @@ import { transformSync } from 'esbuild'
 
 const code = transformSync(readFileSync(new URL('../src/main/sky.ts', import.meta.url), 'utf8'), { loader: 'ts', format: 'cjs' }).code
 
-function fixture(response) {
+function fixture(response, platform = 'linux', checkboxChecked = false) {
+  const keys = new Map()
+  const cursor = { x: 40, y: 30 }
   const calls = [], windows = []
   const screen = new EventEmitter()
+  screen.getCursorScreenPoint = () => ({ ...cursor })
+  screen.dipToScreenRect = (_, b) => ({ x: b.x * 2, y: b.y * 2, width: b.width * 2, height: b.height * 2 })
   const display = (id, x, scaleFactor) => {
     const bounds = { x, y: 120, width: 1600, height: 900 }
-    return { id, bounds, workArea: bounds, size: bounds, scaleFactor, rotation: 0 }
+    return { id, bounds, nativeOrigin: { x: x * scaleFactor, y: 120 * scaleFactor }, workArea: bounds, size: bounds, scaleFactor, rotation: 0 }
   }
   screen.getAllDisplays = () => [display(42, 0, 1), display(90, -1600, 2)]
   class BrowserWindow extends EventEmitter {
@@ -28,28 +32,30 @@ function fixture(response) {
     setIgnoreMouseEvents(on) { this.transparent = on }
     showInactive() { this.visible = true }
   }
-  const image = (width, height) => ({
+  const image = (width, height, value = desktopCapturer.colour) => ({
+    toBitmap: () => Buffer.from([value]),
     getSize: () => ({ width, height }), isEmpty: () => false,
     resize: ({ width: w }) => image(w, Math.round(height * w / width)),
-    crop: rect => { calls.push(['crop', {...rect}]); return image(rect.width, rect.height) },
+    crop: rect => { calls.push(['crop', {...rect}]); return image(rect.width, rect.height, value) },
     toJPEG: () => Buffer.from(width + 'x' + height),
   })
-  const desktopCapturer = { async getSources(opts) {
+  const desktopCapturer = { colour: 27, async getSources(opts) {
     calls.push(['capture', { ...opts.thumbnailSize }])
     return [{ display_id: '42', thumbnail: image(640, 360) }, { display_id: '90', thumbnail: image(3200, 1800) }]
   } }
   const electron = {
     BrowserWindow, screen, desktopCapturer,
-    globalShortcut: { register: () => true, unregister() {} },
-    dialog: { showMessageBox: async () => ({ response }), showErrorBox: () => assert.fail('Unexpected error') },
+    globalShortcut: { register: (k, cb) => { keys.set(k, cb); return true }, unregister: k => keys.delete(k) },
+    dialog: { showMessageBox: async () => ({ response, checkboxChecked }), showErrorBox: () => assert.fail('Unexpected error') },
   }
   const module = { exports: {} }
-  runInNewContext(code, { require: name => { assert.equal(name, 'electron'); return electron }, module, clearTimeout, setTimeout })
+  runInNewContext(code, { require: name => { assert.equal(name, 'electron'); return electron }, module, clearTimeout, setTimeout, clearInterval, setInterval,
+    process: { platform, env: { DISPLAY: ':test', XDG_SESSION_TYPE: 'x11' } } })
   const daemon = { call: async (method, p) => { calls.push([method, { ...p }]) } }
   const share = new module.exports.SkyShare(daemon, k => k, () => {})
   const open = () => share.open({ isVisible: () => true }, 'companion', 'grant', 'Companion')
   const ask = (type, id, ticket = 'grant') => share.handle({ type, id, ticket, x: .25, y: .5, frame: 1 })
-  return { share, calls, windows, open, ask, screen, desktopCapturer }
+  return { share, calls, windows, open, ask, screen, desktopCapturer, cursor, keys }
 }
 
 test('cancel never opens a link or requests a thumbnail', async () => {
@@ -106,3 +112,44 @@ test('Stop while the OS picker is pending drops the late image', async () => {
   assert.equal(share.active, false)
   assert.deepEqual(calls.map(c => c[0]), ['sky.open', 'sky.stop'])
 })
+
+for (const platform of ['darwin', 'win32', 'linux']) {
+  test(platform + ' previews a single action with a separate local F8 confirmation', async t => {
+    const { share, calls, windows, open, ask, keys } = fixture(2, platform, true)
+    t.after(() => share.stop())
+    await open()
+    const d = calls[0][1].display
+    assert.deepEqual({ ...d }, platform === 'darwin'
+      ? { x: -1600, y: 120, width: 1600, height: 900, id: 90 }
+      : { x: -3200, y: 240, width: 3200, height: 1800 })
+    await share.handle({ type: 'capture', id: 1, ticket: 'grant', prepare: true })
+    const pending = ask('click', 2)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.ok(windows[1].transparent && windows[2].transparent)
+    assert.equal(calls.some(c => c[1].approve), false)
+    keys.get('F8')()
+    await pending
+    assert.equal(keys.has('F8'), false)
+    assert.equal(calls.at(-1)[1].approve, true)
+    await ask('click', 3)
+    assert.equal(calls.at(-1)[1].ok, false)
+    assert.equal(calls.filter(c => c[1].approve).length, 1)
+  })
+}
+
+for (const cause of ['view only', 'stop', 'movement', 'changed target']) {
+  test('never approve after ' + cause, async t => {
+    const { share, calls, open, ask, keys, cursor, desktopCapturer } = fixture(2, 'linux', cause !== 'view only')
+    t.after(() => share.stop())
+    await open()
+    await share.handle({ type: 'capture', id: 1, ticket: 'grant', prepare: true })
+    const pending = ask('scroll_down', 2)
+    await new Promise(resolve => setImmediate(resolve))
+    if (cause === 'stop') keys.get('Escape')()
+    if (cause === 'movement') cursor.x += 20
+    if (cause === 'changed target') { desktopCapturer.colour++; keys.get('F8')() }
+    await pending
+    assert.equal(keys.has('F8'), false)
+    assert.equal(calls.some(c => c[1].approve), false)
+  })
+}

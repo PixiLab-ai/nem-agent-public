@@ -2,12 +2,59 @@ import { BrowserWindow, desktopCapturer, dialog, globalShortcut, screen, type Di
 import type { Nemd } from './nemd'
 import type { T } from '../shared/i18n'
 
-interface Request { ticket: string, type: string, id: number, frame: number, x: number, y: number }
+interface Request { prepare?: boolean, ticket: string, type: string, id: number, frame: number, x: number, y: number }
 
 // Never pick a different display when the shared one disappears.
 function geometry(d: Display) {
   return JSON.stringify([d.id, d.bounds, d.scaleFactor, d.rotation])
 }
+function canControl() {
+  return process.platform === 'win32' || process.platform === 'darwin'
+    || (process.platform === 'linux' && process.env.XDG_SESSION_TYPE === 'x11' && !!process.env.DISPLAY)
+}
+
+// Physical pixels on X11 and Windows. Quartz uses logical screen points.
+function inputBounds(d: Display) {
+  if (process.platform === 'darwin') return { ...d.bounds, id: d.id >>> 0 }
+  if (process.platform === 'win32') return screen.dipToScreenRect(null, d.bounds)
+  const { x, y } = d.nativeOrigin ?? d.bounds
+  return { x, y, width: Math.round(d.size.width * d.scaleFactor), height: Math.round(d.size.height * d.scaleFactor) }
+}
+
+// OpenSky input-guard.js, sensitive mode. Always compare with the initial
+// position so many small movements cannot quietly move the baseline.
+function watchMovement() {
+  const origin = screen.getCursorScreenPoint()
+  return () => {
+    const p = screen.getCursorScreenPoint()
+    return Math.hypot(p.x - origin.x, p.y - origin.y) > 6
+  }
+}
+
+async function snapshot(display: Display) {
+  const { width, height } = display.size
+  const sources = await desktopCapturer.getSources({
+    types: ['screen'], thumbnailSize: { width: Math.round(width * display.scaleFactor), height: Math.round(height * display.scaleFactor) },
+  })
+  const src = sources.find(s => s.display_id === String(display.id))
+    ?? (sources.length === 1 && !sources[0].display_id && screen.getAllDisplays().length === 1 ? sources[0] : undefined)
+  if (!src || src.thumbnail.isEmpty()) throw Error('No matching display')
+  return src.thumbnail
+}
+
+// Verify locally after approval. Even the confirmation image stays local.
+function unchanged(before: NativeImage, after: NativeImage, r: Request) {
+  const { width, height } = before.getSize()
+  const size = after.getSize()
+  if (size.width !== width || size.height !== height || width < 48 || height < 48) return false
+  const area = {
+    x: Math.max(0, Math.min(width - 48, Math.round(width * r.x) - 24)),
+    y: Math.max(0, Math.min(height - 48, Math.round(height * r.y) - 24)),
+    width: 48, height: 48,
+  }
+  return before.crop(area).toBitmap().equals(after.crop(area).toBitmap())
+}
+
 function jpeg(image: NativeImage) {
   const size = image.getSize()
   if (Math.max(size.width, size.height) > 1440)
@@ -75,7 +122,9 @@ export class SkyShare {
   private selected?: Display
   private bar?: BrowserWindow
   private marker?: BrowserWindow
-  private frame?: { id: number, image: NativeImage }
+  private control = false
+  private dismiss?: () => void
+  private frame?: { id: number, image: NativeImage, moved?: () => boolean }
   private clearFrame?: ReturnType<typeof setTimeout>
   private clearMarker?: ReturnType<typeof setTimeout>
   private esc = false
@@ -89,31 +138,40 @@ export class SkyShare {
     const displays = screen.getAllDisplays()
     const choices = displays.map((d, i) => this.t('sky.display', { n: i + 1 }) + ' · ' + (d.label || d.size.width + '×' + d.size.height))
     try {
-      const { response } = await dialog.showMessageBox(win, {
+      const { response, checkboxChecked } = await dialog.showMessageBox(win, {
+        ...(canControl() ? { checkboxLabel: this.t('sky.allow'), checkboxChecked: false } : {}),
         type: 'question', buttons: [this.t('dialog.cancel'), ...choices], defaultId: 0, cancelId: 0,
         message: this.t('sky.question', { name }), detail: this.t('sky.detail'), noLink: true,
       })
       if (this.ticket !== ticket) return
       if (!response || !win.isVisible()) { this.stop(); return }
       const display = this.selected = displays[response - 1]
+      this.control = canControl() && !!checkboxChecked
       const b = display.workArea
-      const bar = await surface('<a href="nemini-app://stop/" style="text-decoration:none;color:white;background:#992346;padding:8px 16px;border-radius:20px">● NemSky · ' + this.t('sky.stop') + '</a>',
+      const mode = this.control ? this.t('sky.control') : 'NemSky'
+      const bar = await surface('<a href="nemini-app://stop/" style="text-decoration:none;color:white;background:#992346;padding:8px 16px;border-radius:20px">● ' + mode + ' · ' + this.t('sky.stop') + '</a>',
         b.x + Math.round((b.width - 252) / 2), b.y + 8, 252, 42, this.stop)
       if (this.ticket !== ticket) { bar.destroy(); return }
       this.bar = bar
       bar.on('closed', () => { if (this.ticket === ticket) this.stop() })
       bar.showInactive()
       this.esc = globalShortcut.register('Escape', this.stop)
+      if (this.control && !this.esc) {
+        this.stop()
+        dialog.showErrorBox('NemSky', this.t('sky.shortcut'))
+        return
+      }
       screen.on('display-removed', this.stop)
       screen.on('display-metrics-changed', this.stop)
       this.changed()
-      await this.daemon.call('sky.open', { companion, ticket })
+      await this.daemon.call('sky.open', { companion, ticket, display: this.control ? inputBounds(display) : undefined })
       if (this.ticket !== ticket) void this.daemon.call('sky.stop', { ticket }).catch(() => {})
     }
     catch {
       if (this.ticket === ticket) {
+        const message = this.t(this.control ? 'sky.permission' : 'sky.failed')
         this.stop()
-        dialog.showErrorBox('NemSky', this.t('sky.failed'))
+        dialog.showErrorBox('NemSky', message)
       }
     }
   }
@@ -122,6 +180,8 @@ export class SkyShare {
     const ticket = this.ticket
     if (!ticket) return
     this.ticket = ''
+    this.dismiss?.()
+    this.control = false
     this.selected = this.frame = undefined
     clearTimeout(this.clearFrame)
     this.clearMark()
@@ -141,6 +201,55 @@ export class SkyShare {
     this.marker = undefined
   }
 
+  private async confirm(display: Display, r: Request, image: NativeImage, moved: () => boolean) {
+    if (moved() || this.dismiss || !this.esc) return false
+    const b = display.workArea
+    const y = r.y > .7 ? b.y + 64 : b.y + b.height - 98
+    const mark = await pointer(display, r.x, r.y)
+    try {
+      if (this.ticket !== r.ticket || moved()) return false
+      const prompt = await surface(`<style>
+        section{position:relative;display:flex;gap:13px;align-items:center;padding:11px 18px;background:#201b32;color:white;border:1px solid #736690;border-radius:16px;overflow:hidden}
+        kbd{background:#e5deff;color:#341a78;border-radius:7px;padding:6px 10px;font:700 15px system-ui}
+        small{display:block;color:#dbd3e8;margin-top:3px;font-size:12px}
+        section:after{content:"";position:absolute;inset:auto 0 0;height:3px;background:#ac8bff;transform-origin:left;animation:wait 10s linear forwards}
+        @keyframes wait{to{transform:scaleX(0)}}
+      </style><section><kbd>F8</kbd><div>${this.t('sky.' + r.type)}<small>${this.t('sky.cancel')}</small></div></section>`,
+        b.x + Math.round((b.width - 360) / 2), y, 360, 80)
+      try {
+        if (this.ticket !== r.ticket || moved()) return false
+        mark.showInactive()
+        prompt.showInactive()
+        const approved = await new Promise<boolean>((resolve) => {
+          let registered = false
+          const finish = (ok: boolean) => {
+            this.dismiss = undefined
+            if (registered) globalShortcut.unregister('F8')
+            clearInterval(poll)
+            clearTimeout(timer)
+            resolve(ok)
+          }
+          this.dismiss = () => finish(false)
+          const poll = setInterval(() => { if (moved()) finish(false) }, 50)
+          const timer = setTimeout(() => finish(false), 10_000)
+          registered = globalShortcut.register('F8', () => finish(!moved()))
+          if (!registered) {
+            finish(false)
+            dialog.showErrorBox('NemSky', this.t('sky.shortcut'))
+          }
+        })
+        if (!approved) return false
+      }
+      finally { prompt.destroy() }
+    }
+    finally { mark.destroy() }
+    // Let the compositor remove the preview before checking the target.
+    await new Promise(resolve => setTimeout(resolve, 100))
+    if (r.ticket !== this.ticket || moved()) return false
+    const latest = await snapshot(display)
+    return this.ticket === r.ticket && !moved() && unchanged(image, latest, r)
+  }
+
   async handle(r: Request) {
     const display = this.selected
     if (!display || !this.ticket || r.ticket !== this.ticket) return
@@ -154,18 +263,13 @@ export class SkyShare {
       if (r.type === 'capture') {
         this.frame = undefined
         this.clearMark()
-        const { width, height } = display.size
-        const sources = await desktopCapturer.getSources({
-          types: ['screen'], thumbnailSize: { width: Math.round(width * display.scaleFactor), height: Math.round(height * display.scaleFactor) },
-        })
+        const moved = r.prepare && this.control ? watchMovement() : undefined
+        const image = await snapshot(display)
         if (ticket !== this.ticket) return
-        const src = sources.find(s => s.display_id === String(display.id))
-          ?? (sources.length === 1 && !sources[0].display_id && screen.getAllDisplays().length === 1 ? sources[0] : undefined)
-        if (!src || src.thumbnail.isEmpty()) throw Error('No matching display')
-        this.frame = { id, image: src.thumbnail }
+        this.frame = { id, image, moved }
         clearTimeout(this.clearFrame)
         this.clearFrame = setTimeout(() => { this.frame = undefined }, 30_000)
-        await reply(true, jpeg(src.thumbnail))
+        await reply(true, jpeg(image))
         return
       }
       if (!this.frame || this.frame.id !== r.frame) { await reply(false); return }
@@ -176,6 +280,13 @@ export class SkyShare {
         const { width, height } = image.getSize()
         const crop = image.crop({ x: Math.floor(r.x * width), y: Math.floor(r.y * height), width: Math.floor(width / 5), height: Math.floor(height / 5) })
         await reply(true, jpeg(crop))
+        return
+      }
+      if (r.type === 'click' || r.type === 'scroll_up' || r.type === 'scroll_down') {
+        const { image, moved } = this.frame
+        this.frame = undefined
+        if (!this.control || !moved || !await this.confirm(display, r, image, moved)) { await reply(false); return }
+        if (ticket === this.ticket) await this.daemon.call('sky.reply', { ticket, id, approve: true })
         return
       }
       if (r.type !== 'mark') { await reply(false); return }

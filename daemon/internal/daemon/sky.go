@@ -1,6 +1,6 @@
 package daemon
 
-// One read-only share, initiated by the local picker. No listening port,
+// One share, initiated by the local picker. No listening port,
 // automatic reconnect, persisted ticket, or access to the folder sync.
 import (
 	"context"
@@ -22,17 +22,26 @@ type skyLink struct {
 	active *skyConnection
 }
 type skyConnection struct {
-	shell  *ipc.Conn
-	cancel context.CancelFunc
-	ticket string
-	conn   *websocket.Conn
+	ctx      context.Context
+	mu       sync.Mutex
+	input    skyInput
+	frame    uint32
+	pending  *skyRequest
+	deadline time.Time
+	shell    *ipc.Conn
+	cancel   context.CancelFunc
+	ticket   string
+	conn     *websocket.Conn
 }
 type skyReply struct {
-	Ticket    string `json:"ticket"`
-	ID        uint32 `json:"id"`
-	OK        bool   `json:"ok"`
-	JPEG      []byte `json:"jpeg,omitempty"`
-	Companion string `json:"companion,omitempty"`
+	// Both fields come exclusively from the local picker and confirmation.
+	Display   *skyDisplay `json:"display,omitempty"`
+	Approve   bool        `json:"approve,omitempty"`
+	Ticket    string      `json:"ticket"`
+	ID        uint32      `json:"id"`
+	OK        bool        `json:"ok"`
+	JPEG      []byte      `json:"jpeg,omitempty"`
+	Companion string      `json:"companion,omitempty"`
 }
 
 func (l *skyLink) stop(s *skyConnection) {
@@ -61,7 +70,8 @@ func (d *Daemon) skyIPC(ctx context.Context, c *ipc.Conn, method string, raw jso
 			l.stop(existing)
 			return true, nil
 		}
-		if err := sendSkyReply(ctx, existing.conn, p); err != nil {
+		existing.resolve(&p)
+		if err := sendSkyReply(existing.ctx, existing.conn, p); err != nil {
 			l.stop(existing)
 			return nil, ipc.Errorf("sky_closed", "reply failed")
 		}
@@ -81,23 +91,41 @@ func (d *Daemon) skyIPC(ctx context.Context, c *ipc.Conn, method string, raw jso
 	if err != nil {
 		return nil, ipc.Errorf("sky_unavailable", "invalid site")
 	}
+	// The OS can prompt for Accessibility access. Do this before starting
+	// the socket handshake clock.
+	var input skyInput
+	if p.Display != nil {
+		input = openSkyInput(*p.Display)
+		if input == nil {
+			return nil, ipc.Errorf("sky_unsupported", "control unavailable on this display")
+		}
+	}
 	dial, done := context.WithTimeout(ctx, 10*time.Second)
 	defer done()
 	conn, _, err := websocket.Dial(dial, endpoint, &websocket.DialOptions{HTTPHeader: client.Header()})
 	if err != nil {
+		if input != nil {
+			input.close()
+		}
 		return nil, ipc.Errorf("sky_unavailable", "could not connect")
 	}
 	conn.SetReadLimit(2048)
-	if wsjson.Write(dial, conn, map[string]any{"version": 1, "ticket": p.Ticket}) != nil {
+	if wsjson.Write(dial, conn, map[string]any{"version": 1, "ticket": p.Ticket, "control": input != nil}) != nil {
+		if input != nil {
+			input.close()
+		}
 		conn.CloseNow()
 		return nil, ipc.Errorf("sky_unavailable", "handshake failed")
 	}
 	run, cancel := context.WithCancel(ctx)
-	session := &skyConnection{shell: c, ticket: p.Ticket, conn: conn, cancel: cancel}
+	session := &skyConnection{ctx: run, input: input, shell: c, ticket: p.Ticket, conn: conn, cancel: cancel}
 	l.mu.Lock()
 	if l.active != nil {
 		l.mu.Unlock()
 		cancel()
+		if input != nil {
+			input.close()
+		}
 		conn.CloseNow()
 		return nil, ipc.Errorf("sky_busy", "already sharing")
 	}
@@ -122,6 +150,11 @@ func sendSkyReply(ctx context.Context, conn *websocket.Conn, p skyReply) error {
 func (l *skyLink) run(ctx context.Context, s *skyConnection) {
 	defer func() {
 		l.stop(s)
+		s.mu.Lock()
+		if s.input != nil {
+			s.input.close()
+		}
+		s.mu.Unlock()
 		s.conn.CloseNow()
 		s.shell.Push(ipc.Event{Event: "sky", Data: map[string]string{"ticket": s.ticket, "type": "end"}})
 	}()
@@ -144,14 +177,7 @@ func (l *skyLink) run(ctx context.Context, s *skyConnection) {
 		}
 	}()
 	for {
-		var r struct {
-			Type   string  `json:"type"`
-			Ticket string  `json:"ticket"`
-			ID     uint32  `json:"id"`
-			Frame  uint32  `json:"frame"`
-			X      float64 `json:"x"`
-			Y      float64 `json:"y"`
-		}
+		var r skyRequest
 		read, cancel := context.WithTimeout(ctx, 55*time.Second)
 		err := wsjson.Read(read, s.conn, &r)
 		cancel()
@@ -161,9 +187,15 @@ func (l *skyLink) run(ctx context.Context, s *skyConnection) {
 		switch r.Type {
 		case "pong", "ready":
 			continue
-		case "capture", "crop", "mark":
+		case "capture", "crop", "mark", "click", "scroll_down", "scroll_up":
 			if r.ID == 0 || r.X < 0 || r.X > 1 || r.Y < 0 || r.Y > 1 {
 				return
+			}
+			if !s.accept(r) {
+				if sendSkyReply(ctx, s.conn, skyReply{ID: r.ID}) != nil {
+					return
+				}
+				continue
 			}
 			r.Ticket = s.ticket
 			if s.shell.Push(ipc.Event{Event: "sky", Data: r}) != nil {
@@ -173,4 +205,90 @@ func (l *skyLink) run(ctx context.Context, s *skyConnection) {
 			return
 		}
 	}
+}
+
+// Display bounds are native desktop units provided locally, never transmitted.
+// The wire can request a preview, but has no message for approving one.
+type skyDisplay struct {
+	X, Y, Width, Height int
+	ID                  uint32
+}
+
+type skyRequest struct {
+	Type    string  `json:"type"`
+	Ticket  string  `json:"ticket"`
+	ID      uint32  `json:"id"`
+	Frame   uint32  `json:"frame"`
+	Prepare bool    `json:"prepare"`
+	X       float64 `json:"x"`
+	Y       float64 `json:"y"`
+}
+
+type skyInput interface {
+	arm() bool
+	preview(skyRequest) bool
+	apply(context.Context, skyRequest) bool
+	close()
+}
+
+func (s *skyConnection) accept(r skyRequest) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ctx.Err() != nil {
+		return false
+	}
+	switch r.Type {
+	case "capture":
+		s.pending = nil
+		s.frame = 0
+		if r.Prepare {
+			if s.input == nil || !s.input.arm() {
+				return false
+			}
+			s.frame = r.ID
+			s.deadline = time.Now().Add(25 * time.Second)
+		}
+		return true
+	case "crop":
+		return true
+	case "mark":
+		s.frame = 0
+		s.pending = nil
+		return true
+	case "click", "scroll_up", "scroll_down":
+		if s.input == nil || s.frame == 0 || s.frame != r.Frame || time.Now().After(s.deadline) {
+			return false
+		}
+		s.frame = 0
+		if !s.input.preview(r) {
+			return false
+		}
+		s.pending = &r
+		s.deadline = minTime(s.deadline, time.Now().Add(13*time.Second))
+		return true
+	default:
+		return false
+	}
+}
+
+func minTime(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
+}
+
+func (s *skyConnection) resolve(p *skyReply) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r := s.pending
+	if r == nil || p.ID != r.ID {
+		if p.Approve {
+			p.OK = false
+		}
+		return
+	}
+	s.pending = nil
+	p.JPEG = nil
+	p.OK = p.Approve && s.ctx.Err() == nil && time.Now().Before(s.deadline) && s.input.apply(s.ctx, *r)
 }

@@ -43,7 +43,12 @@ their own.
   generate thumbnails of all displays locally. Only the chosen display is sent over the paired
   connection. The app keeps the latest still in memory for up to 30 seconds. Text derived from
   it can reach your configured chat provider and appear in conversation history. Use the
-  sharing bar or tray to stop. Sharing ends on disconnect. NemSky cannot click or type.
+  sharing bar or tray to stop. Sharing ends on disconnect.
+- **Click and scroll requests** are off by default. Allow them separately in the screen picker
+  on Windows, macOS or Linux with X11. Check the arrow and action before pressing F8. Each
+  approval sends a single left click or short scroll. Move your mouse to cancel, wait ten
+  seconds or press Escape to stop sharing. A fresh target check stays on the device. After
+  input, Nemini requests a new screen image to check the outcome. NemSky cannot type.
 - **Peek** (off by default; the app's settings). It reads which app is in front, how long it stays
   there and whether it's full screen — never a window's title, a web address, a file name, the
   screen, the clipboard or what you type. On your computer the app turns that into a kind of thing
