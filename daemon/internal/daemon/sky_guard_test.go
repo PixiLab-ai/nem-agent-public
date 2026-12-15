@@ -20,7 +20,7 @@ func (p *skyFake) post(ctx context.Context, op string, x, y int, f skyFocus) boo
 	return true
 }
 func TestSkyLocalGrant(t *testing.T) {
-	for _, test := range []string{"off", "withdrawn", "wrong frame", "decline", "approved", "expired", "focus", "window", "mouse", "stop"} {
+	for _, test := range []string{"before", "unverified", "off", "withdrawn", "wrong frame", "decline", "approved", "expired", "focus", "window", "mouse", "stop"} {
 		t.Run(test, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -39,13 +39,22 @@ func TestSkyLocalGrant(t *testing.T) {
 			if !ok {
 				t.Fatal("did not arm")
 			}
-			r := skyRequest{Type: "click", ID: 2, Frame: 1, X: .25, Y: .5}
+			r := skyRequest{Type: "click", Verified: test != "unverified", ID: 2, Frame: 1, X: .25, Y: .5}
+			if test == "unverified" {
+				if s.accept(r) || s.pending != nil {
+					t.Fatal("accepted unverified target")
+				}
+				return
+			}
 			if test == "wrong frame" {
 				r.Frame++
 				if s.accept(r) {
 					t.Fatal("accepted wrong frame")
 				}
 				return
+			}
+			if test == "before" {
+				fake.focus.x += 27
 			}
 			if !s.accept(r) || fake.posted != 0 {
 				t.Fatal("preview")
@@ -69,7 +78,7 @@ func TestSkyLocalGrant(t *testing.T) {
 			p := skyReply{ID: r.ID, OK: true, Approve: test != "decline"}
 			s.resolve(&p)
 			want := 0
-			if test == "approved" {
+			if test == "approved" || test == "before" {
 				want = 1
 			}
 			if p.OK != (want == 1) || fake.posted != want {

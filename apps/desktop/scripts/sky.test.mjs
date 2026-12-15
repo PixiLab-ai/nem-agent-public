@@ -29,7 +29,8 @@ function fixture(response, platform = 'linux', allowInput = false) {
       windows.push(this)
     }
     loadURL(url) { this.html = decodeURIComponent(url) }
-    destroy() { this.emit('closed') }
+    destroy() { this.closed = true; this.emit('closed') }
+    isDestroyed() { return !!this.closed }
     setIgnoreMouseEvents(on) { this.transparent = on }
     showInactive() { this.visible = true }
   }
@@ -136,8 +137,8 @@ test('Stop while the OS picker is pending drops the late image', async () => {
 })
 
 for (const platform of ['darwin', 'win32', 'linux']) {
-  test(platform + ' previews a single action with a separate local F8 confirmation', async t => {
-    const { share, calls, windows, open, ask, keys } = fixture(2, platform, true)
+  test(platform + ' previews one action under the share grant without any keypress', async t => {
+    const { share, calls, windows, open, ask, keys, cursor } = fixture(2, platform, true)
     t.after(() => share.stop())
     await open()
     const d = calls[0][1].display
@@ -145,11 +146,12 @@ for (const platform of ['darwin', 'win32', 'linux']) {
       ? { x: -1600, y: 120, width: 1600, height: 900, id: 90 }
       : { x: -3200, y: 240, width: 3200, height: 1800 })
     await share.handle({ type: 'capture', id: 1, ticket: 'grant', prepare: true })
+    cursor.x += 60 // free to move during vision, before the preview appears
     const pending = ask('click', 2)
     await new Promise(resolve => setImmediate(resolve))
     assert.ok(windows[1].transparent && windows[2].transparent)
     assert.equal(calls.some(c => c[1].approve), false)
-    keys.get('F8')()
+    assert.equal(keys.has('F8'), false)
     await pending
     assert.equal(keys.has('F8'), false)
     assert.equal(calls.at(-1)[1].approve, true)
@@ -169,10 +171,12 @@ for (const cause of ['view only', 'stop', 'movement', 'changed target']) {
     await new Promise(resolve => setImmediate(resolve))
     if (cause === 'stop') keys.get('Escape')()
     if (cause === 'movement') cursor.x += 20
-    if (cause === 'changed target') { desktopCapturer.colour++; keys.get('F8')() }
+    if (cause === 'changed target') desktopCapturer.colour++
     await pending
     assert.equal(keys.has('F8'), false)
     assert.equal(calls.some(c => c[1].approve), false)
+    if (cause === 'movement') assert.equal(calls.at(-1)[1].reason, 'moved')
+    if (cause === 'changed target') assert.equal(calls.at(-1)[1].reason, 'changed')
   })
 }
 
@@ -196,7 +200,7 @@ test('caption prime stays local, only a point uses it and a changed patch refuse
   assert.equal(calls.filter(c => c[0] === 'capture').length, 4)
 })
 
-test('interruption cancels the exact preview, keeps the share and ignores late F8', async t => {
+test('interruption cancels the exact preview, keeps the share without sending input', async t => {
   const { share, calls, open, ask, keys } = fixture(2, 'linux', true)
   t.after(() => share.stop())
   await open()
@@ -204,7 +208,7 @@ test('interruption cancels the exact preview, keeps the share and ignores late F
   const pending = ask('click', 2)
   await new Promise(resolve => setImmediate(resolve))
   await ask('cancel', 99)
-  assert.equal(keys.has('F8'), true)
+  assert.equal(share.previewID, 2)
   await ask('cancel', 2)
   await pending
   assert.equal(keys.has('F8'), false)
@@ -214,14 +218,15 @@ test('interruption cancels the exact preview, keeps the share and ignores late F
   assert.equal(calls.some(c => c[1].approve), false)
 })
 
-test('withdrawal during the post-F8 check revokes the approval', async t => {
+test('withdrawal during the final check cancels the input', async t => {
   const { share, calls, open, ask, keys } = fixture(2, 'darwin', true)
   t.after(() => share.stop())
   await open()
   await share.handle({ type: 'capture', ticket: 'grant', id: 1, prepare: true })
   const pending = ask('click', 2)
   await new Promise(resolve => setImmediate(resolve))
-  keys.get('F8')()
+  assert.equal(keys.has('F8'),false)
+  await new Promise(resolve => setTimeout(resolve, 1530))
   await ask('cancel', 2)
   await pending
   assert.equal(share.active, true)

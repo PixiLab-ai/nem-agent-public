@@ -47,12 +47,13 @@ their own.
   a sent image. The app keeps a requested still in memory for up to 30 seconds. Text derived from
   it can reach your configured chat provider and appear in conversation history. Use the
   sharing bar or tray to stop. Sharing ends on disconnect.
-- **Click and scroll requests** are off by default. Allow them separately in the screen picker
-  on Windows, macOS or Linux with X11. Check the arrow and action before pressing F8. Each
-  approval sends a single left click or short scroll. Move your mouse to cancel, wait ten
-  seconds or press Escape to stop sharing. A fresh target check stays on the device. After
-  input, Nemini requests a new screen image to check the outcome. Speaking again can cancel
-  a pending preview during a call. Speech alone cannot approve an action. NemSky cannot type.
+- **Click and scroll** is optional on Windows, macOS and Linux with X11. Choosing it in
+  the picker authorizes requested navigation until sharing stops. A request can send one
+  left click or short scroll automatically after a 1.5 second preview. Move the mouse
+  during the preview to cancel, or press Escape to end sharing. Speaking again can cancel
+  a pending preview during a call. Nemini checks the target before input and requests
+  a fresh screen image afterwards to check the outcome. Recognition can be wrong.
+  Choose **Point only** to keep input off. NemSky cannot type.
 - **Peek** (off by default; the app's settings). It reads which app is in front, how long it stays
   there and whether it's full screen — never a window's title, a web address, a file name, the
   screen, the clipboard or what you type. On your computer the app turns that into a kind of thing

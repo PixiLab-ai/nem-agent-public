@@ -34,6 +34,7 @@ type skyConnection struct {
 	conn     *websocket.Conn
 }
 type skyReply struct {
+	Reason string `json:"reason,omitempty"`
 	// Both fields come exclusively from the local picker and confirmation.
 	Display   *skyDisplay `json:"display,omitempty"`
 	Approve   bool        `json:"approve,omitempty"`
@@ -144,7 +145,14 @@ func sendSkyReply(ctx context.Context, conn *websocket.Conn, p skyReply) error {
 	if len(p.JPEG) > 0 {
 		return conn.Write(write, websocket.MessageBinary, append(binary.BigEndian.AppendUint32(nil, p.ID), p.JPEG...))
 	}
-	return wsjson.Write(write, conn, map[string]any{"id": p.ID, "ok": p.OK})
+	reply := map[string]any{"id": p.ID, "ok": p.OK}
+	if !p.OK {
+		switch p.Reason {
+		case "prepare", "focus", "stale", "moved", "changed", "guard", "cancel":
+			reply["reason"] = p.Reason
+		}
+	}
+	return wsjson.Write(write, conn, reply)
 }
 
 func (l *skyLink) run(ctx context.Context, s *skyConnection) {
@@ -195,7 +203,13 @@ func (l *skyLink) run(ctx context.Context, s *skyConnection) {
 				if r.Type == "cancel" || r.Type == "prime" {
 					continue
 				}
-				if sendSkyReply(ctx, s.conn, skyReply{ID: r.ID}) != nil {
+				code := "stale"
+				if r.Type == "capture" {
+					code = "prepare"
+				} else if r.Type == "click" || r.Type == "scroll_down" || r.Type == "scroll_up" {
+					code = "focus"
+				}
+				if sendSkyReply(ctx, s.conn, skyReply{ID: r.ID, Reason: code}) != nil {
 					return
 				}
 				continue
@@ -218,14 +232,15 @@ type skyDisplay struct {
 }
 
 type skyRequest struct {
-	Type    string  `json:"type"`
-	Ticket  string  `json:"ticket"`
-	ID      uint32  `json:"id"`
-	Frame   uint32  `json:"frame"`
-	Warm    bool    `json:"warm"`
-	Prepare bool    `json:"prepare"`
-	X       float64 `json:"x"`
-	Y       float64 `json:"y"`
+	Verified bool    `json:"verified,omitempty"`
+	Type     string  `json:"type"`
+	Ticket   string  `json:"ticket"`
+	ID       uint32  `json:"id"`
+	Frame    uint32  `json:"frame"`
+	Warm     bool    `json:"warm"`
+	Prepare  bool    `json:"prepare"`
+	X        float64 `json:"x"`
+	Y        float64 `json:"y"`
 }
 
 type skyInput interface {
@@ -268,7 +283,8 @@ func (s *skyConnection) accept(r skyRequest) bool {
 		s.pending = nil
 		return true
 	case "click", "scroll_up", "scroll_down":
-		if s.input == nil || s.frame == 0 || s.frame != r.Frame || time.Now().After(s.deadline) {
+		// Older servers used per-action approval and could skip target verification.
+		if !r.Verified || s.input == nil || s.frame == 0 || s.frame != r.Frame || time.Now().After(s.deadline) {
 			return false
 		}
 		s.frame = 0
@@ -303,4 +319,7 @@ func (s *skyConnection) resolve(p *skyReply) {
 	s.pending = nil
 	p.JPEG = nil
 	p.OK = p.Approve && s.ctx.Err() == nil && time.Now().Before(s.deadline) && s.input.apply(s.ctx, *r)
+	if p.Approve && !p.OK {
+		p.Reason = "guard"
+	}
 }

@@ -82,9 +82,14 @@ func (p *skyX11) arm() bool {
 
 func (p *skyX11) location(r skyRequest) (int16, int16, xproto.Window) {
 	pos, f, ok := p.current()
-	if !ok || f != p.focus || pos.RootX != p.x || pos.RootY != p.y || !p.matches() ||
+	if !ok || f != p.focus || (p.window != 0 && (pos.RootX != p.x || pos.RootY != p.y)) || !p.matches() ||
 		!(r.X >= 0 && r.X <= 1 && r.Y >= 0 && r.Y <= 1) {
 		return 0, 0, 0
+	}
+	// During capture and vision only focus matters. Bind the cursor
+	// at preview, then require the exact position when sending input.
+	if p.window == 0 {
+		p.x, p.y = pos.RootX, pos.RootY
 	}
 	dx, dy, valid := p.display.point(r)
 	if !valid {

@@ -42,7 +42,7 @@ async function snapshot(display: Display) {
   return src.thumbnail
 }
 
-// Verify locally after approval. Even the confirmation image stays local.
+// Verify locally after the cancellation countdown. Even the confirmation image stays local.
 function unchanged(before: NativeImage, after: NativeImage, r: Request) {
   const { width, height } = before.getSize()
   const size = after.getSize()
@@ -128,7 +128,7 @@ export class SkyShare {
   private captureID = 0
   private primed?: { at: number, image: Promise<NativeImage | undefined> }
   private clearPrime?: ReturnType<typeof setTimeout>
-  private frame?: { id: number, image: NativeImage, moved?: () => boolean }
+  private frame?: { id: number, image: NativeImage, prepared: boolean }
   private clearFrame?: ReturnType<typeof setTimeout>
   private clearMarker?: ReturnType<typeof setTimeout>
   private esc = false
@@ -230,54 +230,51 @@ export class SkyShare {
     this.marker = undefined
   }
 
-  private async confirm(display: Display, r: Request, image: NativeImage, moved: () => boolean) {
-    const stale = () => this.previewID !== r.id || this.ticket !== r.ticket || moved()
-    if (stale() || this.dismiss || !this.esc) return false
+  private async preview(display: Display, r: Request, image: NativeImage): Promise<string> {
+    const stale = () => this.previewID !== r.id || this.ticket !== r.ticket
+    if (stale() || this.dismiss || !this.esc) return 'cancel'
     const b = display.workArea
     const y = r.y > .7 ? b.y + 64 : b.y + b.height - 98
     const mark = await pointer(display, r.x, r.y)
     try {
-      if (stale()) return false
+      if (stale()) return 'cancel'
       const prompt = await surface(`<style>
-        section{position:relative;display:flex;gap:13px;align-items:center;padding:11px 18px;background:#201b32;color:white;border:1px solid #736690;border-radius:16px;overflow:hidden}
-        kbd{background:#e5deff;color:#341a78;border-radius:7px;padding:6px 10px;font:700 15px system-ui}
-        small{display:block;color:#dbd3e8;margin-top:3px;font-size:12px}
-        section:after{content:"";position:absolute;inset:auto 0 0;height:3px;background:#ac8bff;transform-origin:left;animation:wait 10s linear forwards}
+        section{position:relative;display:grid;gap:4px;padding:12px 18px;background:#201b32;color:white;border:1px solid #736690;border-radius:16px;overflow:hidden;text-align:center}
+        small{color:#dbd3e8;font-size:12px}
+        section:after{content:"";position:absolute;inset:auto 0 0;height:3px;background:#ac8bff;transform-origin:left;animation:wait 1.5s linear forwards}
         @keyframes wait{to{transform:scaleX(0)}}
-      </style><section><kbd>F8</kbd><div>${this.t('sky.' + r.type)}<small>${this.t('sky.cancel')}</small></div></section>`,
+      </style><section>${this.t('sky.' + r.type)}<small>${this.t('sky.cancel')}</small></section>`,
         b.x + Math.round((b.width - 360) / 2), y, 360, 80)
       try {
-        if (stale()) return false
+        if (stale()) return 'cancel'
+        const moved = watchMovement()
         mark.showInactive()
         prompt.showInactive()
-        const approved = await new Promise<boolean>((resolve) => {
-          let registered = false
-          const finish = (ok: boolean) => {
+        const reason = await new Promise<string>((resolve) => {
+          const finish = (why: string) => {
             this.dismiss = undefined
-            if (registered) globalShortcut.unregister('F8')
             clearInterval(poll)
             clearTimeout(timer)
-            resolve(ok)
+            resolve(why)
           }
-          this.dismiss = () => finish(false)
-          const poll = setInterval(() => { if (moved()) finish(false) }, 50)
-          const timer = setTimeout(() => finish(false), 10_000)
-          registered = globalShortcut.register('F8', () => finish(!moved()))
-          if (!registered) {
-            finish(false)
-            dialog.showErrorBox('NemSky', this.t('sky.shortcut'))
-          }
+          this.dismiss = () => finish('cancel')
+          const poll = setInterval(() => { if (moved()) finish('moved') }, 40)
+          const timer = setTimeout(() => finish(moved() ? 'moved' : ''), 1500)
         })
-        if (!approved) return false
+        if (reason) return reason
+        prompt.destroy()
+        mark.destroy()
+        // Check the target after both click-through surfaces have disappeared.
+        await new Promise(resolve => setTimeout(resolve, 100))
+        if (stale()) return 'cancel'
+        const latest = await snapshot(display)
+        if (stale()) return 'cancel'
+        if (moved()) return 'moved'
+        return unchanged(image, latest, r) ? '' : 'changed'
       }
-      finally { prompt.destroy() }
+      finally { if (!prompt.isDestroyed()) prompt.destroy() }
     }
-    finally { mark.destroy() }
-    // Let the compositor remove the preview before checking the target.
-    await new Promise(resolve => setTimeout(resolve, 100))
-    if (stale()) return false
-    const latest = await snapshot(display)
-    return !stale() && unchanged(image, latest, r)
+    finally { if (!mark.isDestroyed()) mark.destroy() }
   }
 
   async handle(r: Request) {
@@ -285,8 +282,8 @@ export class SkyShare {
     if (!display || !this.ticket || r.ticket !== this.ticket) return
     if (r.type === 'end') { this.stop(); return }
     const { ticket, id } = r
-    const reply = (ok: boolean, jpeg?: string) => {
-      if (ticket === this.ticket) return this.daemon.call('sky.reply', { ticket, id, ok, jpeg })
+    const reply = (ok: boolean, jpeg?: string, reason?: string) => {
+      if (ticket === this.ticket) return this.daemon.call('sky.reply', { ticket, id, ok, jpeg, reason })
     }
     try {
       if (!screen.getAllDisplays().some(d => geometry(d) === geometry(display))) { this.stop(); return }
@@ -309,7 +306,7 @@ export class SkyShare {
         this.captureID = id
         this.frame = undefined
         this.clearMark()
-        const moved = r.prepare && this.control ? watchMovement() : undefined
+        const prepared = !!r.prepare && this.control
         const cached = r.warm && !r.prepare ? this.primed : undefined
         this.primed = undefined
         clearTimeout(this.clearPrime)
@@ -317,7 +314,7 @@ export class SkyShare {
         if (ticket !== this.ticket || id !== this.captureID) return
         const image = cached && thumbnail && Date.now() - cached.at < 500 ? thumbnail : await snapshot(display)
         if (ticket !== this.ticket || id !== this.captureID) return
-        this.frame = { id, image, moved }
+        this.frame = { id, image, prepared }
         clearTimeout(this.clearFrame)
         this.clearFrame = setTimeout(() => { this.frame = undefined }, 30_000)
         await reply(true, jpeg(image))
@@ -334,15 +331,15 @@ export class SkyShare {
         return
       }
       if (r.type === 'click' || r.type === 'scroll_up' || r.type === 'scroll_down') {
-        const { image, moved } = this.frame
+        const { image, prepared } = this.frame
         this.frame = undefined
-        if (!this.control || !moved || this.previewID) { await reply(false); return }
+        if (!this.control || !prepared || this.previewID) { await reply(false, undefined, 'stale'); return }
         this.previewID = id
-        const ok = await this.confirm(display, r, image, moved)
+        const reason = await this.preview(display, r, image)
         if (ticket !== this.ticket || this.previewID !== id) return
         this.previewID = 0
-        if (ok) await this.daemon.call('sky.reply', { ticket, id, approve: true })
-        else await reply(false)
+        if (!reason) await this.daemon.call('sky.reply', { ticket, id, approve: true })
+        else await reply(false, undefined, reason)
         return
       }
       if (r.type !== 'mark') { await reply(false); return }

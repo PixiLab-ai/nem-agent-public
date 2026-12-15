@@ -45,7 +45,7 @@ func (g *skyGuard) preview(r skyRequest) bool {
 	}
 	f, ok := g.platform.sample(x, y)
 	g.last = f
-	g.ready = ok && f.front != "" && f.target != 0 && f.x == g.start.x && f.y == g.start.y && f.front == g.start.front
+	g.ready = ok && f.front != "" && f.target != 0 && f.front == g.start.front
 	return g.ready
 }
 func (g *skyGuard) apply(ctx context.Context, r skyRequest) bool {
