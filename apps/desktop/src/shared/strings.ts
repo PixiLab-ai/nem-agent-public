@@ -2,7 +2,7 @@
 // in that order). The pet's species, rarities, stats and pet counts are the web client's own
 // translations, so the desktop pet and the web say the same thing. {{name}} = a value.
 export const STRINGS: Record<string, readonly [string, string, string, string, string, string]> = {
-  "sky.watch": ["Live vision · Share screen changes about once a second during this call", "Vision en direct · Partager les changements de l’écran environ une fois par seconde pendant cet appel", "Live-Ansicht · Änderungen auf dem Bildschirm während dieses Anrufs etwa jede Sekunde teilen", "实时视图 · 通话期间大约每秒共享一次屏幕变化", "Visión en directo · Compartir los cambios de pantalla cada segundo durante esta llamada", "ライブ表示 · この通話中、画面の変化を約1秒ごとに共有します"],
+  "sky.watch": ["Live vision · Share screen changes up to once a second during this call", "Vision en direct · Partager les changements à l’écran jusqu’à une fois par seconde pendant cet appel", "Live-Ansicht · Bildschirmänderungen während dieses Anrufs bis zu einmal pro Sekunde teilen", "实时视图 · 本次通话中每秒最多共享一次屏幕变化", "Visión en directo · Compartir los cambios de pantalla hasta una vez por segundo durante esta llamada", "ライブ表示 · この通話中、画面の変化を最大で1秒に1回共有します"],
   "sky.live": ["Live", "En direct", "Live", "实时", "En vivo", "ライブ"],
   "sky.stop": ["Stop sharing", "Arrêter le partage", "Freigabe beenden", "停止共享", "Dejar de compartir", "共有を停止"],
   "sky.display": ["Screen {{n}}", "Écran {{n}}", "Bildschirm {{n}}", "屏幕 {{n}}", "Pantalla {{n}}", "画面 {{n}}"],
