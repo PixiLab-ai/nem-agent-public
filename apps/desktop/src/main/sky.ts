@@ -4,6 +4,9 @@ import type { T } from '../shared/i18n'
 
 interface Request { force?: boolean, warm?: boolean, prepare?: boolean, ticket: string, type: string, id: number, frame: number, x: number, y: number }
 
+// Start the cancellation window only once both local surfaces are visible.
+const previewMs = 1000
+
 // Never pick a different display when the shared one disappears.
 function geometry(d: Display) {
   return JSON.stringify([d.id, d.bounds, d.scaleFactor, d.rotation])
@@ -276,7 +279,7 @@ export class SkyShare {
       const prompt = await surface(`<style>
         section{position:relative;display:grid;gap:4px;padding:12px 18px;background:#201b32;color:white;border:1px solid #736690;border-radius:16px;overflow:hidden;text-align:center}
         small{color:#dbd3e8;font-size:12px}
-        section:after{content:"";position:absolute;inset:auto 0 0;height:3px;background:#ac8bff;transform-origin:left;animation:wait 1.5s linear forwards}
+        section:after{content:"";position:absolute;inset:auto 0 0;height:3px;background:#ac8bff;transform-origin:left;animation:wait ${previewMs}ms linear forwards}
         @keyframes wait{to{transform:scaleX(0)}}
       </style><section>${this.t('sky.' + r.type)}<small>${this.t('sky.cancel')}</small></section>`,
         b.x + Math.round((b.width - 360) / 2), y, 360, 80)
@@ -294,7 +297,7 @@ export class SkyShare {
           }
           this.dismiss = () => finish('cancel')
           const poll = setInterval(() => { if (moved()) finish('moved') }, 40)
-          const timer = setTimeout(() => finish(moved() ? 'moved' : ''), 1500)
+          const timer = setTimeout(() => finish(moved() ? 'moved' : ''), previewMs)
         })
         if (reason) return reason
         prompt.destroy()
