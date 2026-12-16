@@ -9,7 +9,7 @@ const query = new URLSearchParams(location.search)
 const mode = query.get('mode') === 'forward' ? 'forward' : 'shape'
 /** the shell's language (main sends it), for the card */
 const t = translator(pickLang(query.get('lang')))
-const { pet, bubble, hatching, hearts, say, burst, setInfo, onFrame } = usePet()
+const { pet, skin, bubble, hatching, hearts, say, burst, setInfo, onFrame } = usePet()
 const sprite = ref<InstanceType<typeof PetSprite> | null>(null)
 const thinking = ref(false)
 const mood = ref('')
@@ -27,7 +27,7 @@ const offs: (() => void)[] = []
 
 // --- what the main process sends ------------------------------------------------------------
 
-interface ChatFrame { type: string, angle?: number, face?: string, kind?: PetFrame['kind'], text?: string, trigger?: string, pet?: Pet }
+interface ChatFrame extends Partial<PetFrame> { type: string, angle?: number, face?: string }
 
 function onChat(f: ChatFrame) {
   switch (f.type) {
@@ -48,7 +48,7 @@ function onChat(f: ChatFrame) {
       moodTimer = setTimeout(() => { mood.value = '' }, 8000)
       break
     case 'pet':
-      if (f.kind) onFrame({ kind: f.kind, text: f.text, trigger: f.trigger, pet: f.pet })
+      if (f.kind) onFrame({ ...f, kind: f.kind })
       break
   }
 }
@@ -100,11 +100,28 @@ async function onGrab(ev: PointerEvent) {
 
 // --- click-through --------------------------------------------------------------------------
 
-/** Is this element part of the pet? On the sprite, only its painted pixels count (the cells are SVG rects). */
-function isHit(el: Element | null): boolean {
+// Read each pose once at desktop scale. Breathing and hopping only change the
+// mapping from pointer coordinates to this mask, never the mask itself.
+const masks = new WeakMap<HTMLImageElement, ImageData>()
+function isHit(x: number, y: number): boolean {
+  const el = document.elementFromPoint(x, y)
   const h = el?.closest<HTMLElement>('[data-hit]')
   if (!h) return false
-  return h.dataset.hit !== 'alpha' || el!.tagName.toLowerCase() === 'rect'
+  if (h.dataset.hit !== 'alpha' || el instanceof SVGRectElement) return true
+  if (!(el instanceof HTMLImageElement)) return false
+  let mask = masks.get(el)
+  if (!mask) {
+    const canvas = new OffscreenCanvas(el.width, el.height)
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return true
+    ctx.drawImage(el, 0, 0, canvas.width, canvas.height)
+    mask = ctx.getImageData(0, 0, canvas.width, canvas.height)
+    masks.set(el, mask)
+  }
+  const r = el.getBoundingClientRect()
+  const col = Math.floor((x - r.left) * mask.width / r.width)
+  const row = Math.floor((y - r.top) * mask.height / r.height)
+  return mask.data[(row * mask.width + col) * 4 + 3] > 16
 }
 
 // shape mode: report the pet's boxes whenever they may have changed. On X11 the shape clips what
@@ -135,7 +152,7 @@ function reportHits() {
 // forward mode: turn the mouse back on only over the pet
 function onMove(ev: MouseEvent) {
   if (mode !== 'forward' || dragging) return
-  const over = isHit(document.elementFromPoint(ev.clientX, ev.clientY))
+  const over = isHit(ev.clientX, ev.clientY)
   if (over !== hovering) {
     hovering = over
     window.nem.hover(over)
@@ -147,7 +164,7 @@ function onLeave() {
   window.nem.hover(false)
 }
 
-watch([pet, bubble, thinking, mood, hatching, card, peeking, guide, () => hearts.value.length > 0], () => nextTick(reportHits))
+watch([pet, skin, bubble, thinking, mood, hatching, card, peeking, guide, () => hearts.value.length > 0], () => nextTick(reportHits))
 
 onMounted(() => {
   offs.push(window.nem.on('overlay:info', (p) => {

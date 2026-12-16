@@ -17,13 +17,15 @@ export interface Pet {
   muted: boolean
 }
 
-/** `GET …/pet`: the pet, or the egg (not hatched yet — nothing shows until the human hatches it). */
-export interface PetInfo { pet: Pet | null, egg: boolean }
+type PetSkin = 'pixel' | '2d'
+/** The native GET …/pet includes the account style. Older servers and demos omit it. */
+export interface PetInfo { pet: Pet | null, egg: boolean, skin?: PetSkin }
 
 /** A `pet` frame on the chat socket. */
-export interface PetFrame { kind: 'say' | 'hatch' | 'update', text?: string, trigger?: string, pet?: Pet }
+export interface PetFrame { kind: 'say' | 'hatch' | 'update' | 'skin', text?: string, trigger?: string, pet?: Pet, skin?: PetSkin }
 
 const pet = ref<Pet | null>(null)
+const skin = ref<PetSkin>('2d')
 const egg = ref(false)
 const bubble = ref('')
 const hatching = ref(false)
@@ -60,6 +62,7 @@ function burst(n = 3) {
 }
 
 function setInfo(info: PetInfo) {
+  skin.value = info.skin === 'pixel' ? 'pixel' : '2d'
   pet.value = info.pet
   egg.value = !info.pet && info.egg
 }
@@ -75,6 +78,10 @@ function setPet(p: Pet, hatchedNow = false) {
 }
 
 function onFrame(f: PetFrame) {
+  if (f.kind === 'skin') {
+    skin.value = f.skin === 'pixel' ? 'pixel' : '2d'
+    return
+  }
   if (f.kind === 'hatch') {
     if (f.pet) setPet(f.pet, true)
     return
@@ -90,5 +97,5 @@ function onFrame(f: PetFrame) {
 }
 
 export function usePet() {
-  return { pet, egg, bubble, spoke, hatching, hearts, say, hush, burst, setInfo, setPet, onFrame }
+  return { pet, skin, egg, bubble, spoke, hatching, hearts, say, hush, burst, setInfo, setPet, onFrame }
 }

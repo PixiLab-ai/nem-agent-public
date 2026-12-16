@@ -56,6 +56,11 @@ func (f *fakeSite) handler() http.Handler {
 		}
 		_, _ = w.Write([]byte(`{"companions":[{"uuid":"c-1","name":"Nyx"}]}`))
 	})
+	mux.HandleFunc("GET "+api.Prefix+"/companions/c-1/pet", func(w http.ResponseWriter, r *http.Request) {
+		if auth(w, r) {
+			_, _ = w.Write([]byte(`{"pet":{"species":"fox"},"egg":false,"skin":"pixel"}`))
+		}
+	})
 	mux.HandleFunc("POST "+api.Prefix+"/companions/c-1/pet/pet", func(w http.ResponseWriter, r *http.Request) {
 		if !auth(w, r) {
 			return
@@ -278,6 +283,16 @@ func TestDaemonEndToEnd(t *testing.T) {
 	ev := sh.waitEvent(t, "chat", func(ev ipc.Event) bool { return ev.Event == "chat" })
 	if m, _ := ev.Data.(map[string]any); m["type"] != "mood" || m["face"] != "happy" {
 		t.Fatalf("first forwarded frame = %v, want the mood (deltas stay in nemd)", ev.Data)
+	}
+
+	info := sh.call(t, "pet.get", nil)
+	if m, _ := info.Result.(map[string]any); info.Error != nil || m["skin"] != "pixel" {
+		t.Fatalf("pet.get lost the saved style: %+v", info)
+	}
+	site.send <- `{"type":"pet","kind":"skin","skin":"2d"}`
+	ev = sh.waitEvent(t, "pet style", func(ev ipc.Event) bool { return ev.Event == "chat" })
+	if m, _ := ev.Data.(map[string]any); m["type"] != "pet" || m["kind"] != "skin" || m["skin"] != "2d" {
+		t.Fatalf("style change lost on the way to the overlay: %v", ev.Data)
 	}
 
 	pet := sh.call(t, "pet.pet", nil)

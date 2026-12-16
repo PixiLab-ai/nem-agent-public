@@ -1,12 +1,13 @@
 <script setup lang="ts">
-// The pet on the desktop: a 16×16 pixel sprite that blinks on its own, hops when it speaks or
+// The pet on the desktop: a painted or pixel sprite that blinks on its own, hops when it speaks or
 // is tapped, bursts hearts on a tap, plays the egg when it hatches, and shows her mood as a
 // small badge while she's writing or just replied. Every motion is a CSS animation on the
 // compositor — no requestAnimationFrame loop, so it costs nothing while nothing happens.
 // Adapted from the Nemini web client's MePet.vue (the card and its i18n stay on the site).
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { usePet } from './usePet'
-import { PET_BLINK, PET_EGG, PET_SPRITES, petCells, type PetSpecies } from './petSprites'
+import { PET_SPRITES, type PetSpecies } from './petSprites'
+import PetArt from './PetArt.vue'
 
 const props = defineProps<{
   /** px per sprite pixel (integer scaling keeps the pixels crisp) */
@@ -20,22 +21,30 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ (e: 'tap', ev: MouseEvent): void, (e: 'grab', ev: PointerEvent): void, (e: 'menu', ev: MouseEvent): void }>()
 
-const { pet, egg, bubble, spoke, hatching, hearts, hush } = usePet()
+const { pet, skin, egg, bubble, spoke, hatching, hearts, hush } = usePet()
 const blink = ref(false)
 const happy = ref(false)
 let blinkTimer: ReturnType<typeof setTimeout> | null = null
 let blinkBack: ReturnType<typeof setTimeout> | null = null
 let alive = true
 
-const size = computed(() => 16 * (props.scale || 4))
+// The painted sheets have extra transparent space around each pose.
+const size = computed(() => (skin.value === 'pixel' ? 16 : 20) * (props.scale || 4))
 const species = computed<PetSpecies | null>(() => {
   const s = pet.value?.species as PetSpecies | undefined
-  return s && PET_SPRITES[s] ? s : null
+  return s && Object.hasOwn(PET_SPRITES, s) ? s : null
 })
-const cells = computed(() => {
-  if (hatching.value || !species.value) return petCells(PET_EGG)
-  return petCells(PET_SPRITES[species.value], blink.value ? PET_BLINK[species.value] : undefined)
-})
+const eggStage = ref('whole')
+watch(hatching, (active, _, cleanup) => {
+  if (!active) return
+  eggStage.value = 'whole'
+  const stages = [
+    setTimeout(() => { eggStage.value = 'crack1' }, 650),
+    setTimeout(() => { eggStage.value = 'crack2' }, 1250),
+    setTimeout(() => { eggStage.value = 'open' }, 1800),
+  ]
+  cleanup(() => stages.forEach(clearTimeout))
+}, { immediate: true })
 const rarity = computed(() => pet.value?.rarity || 'common')
 const visible = computed(() => !!pet.value && !pet.value.muted && !egg.value)
 const moodIcon = computed(() => ({
@@ -66,8 +75,8 @@ onBeforeUnmount(() => { alive = false; if (blinkTimer) clearTimeout(blinkTimer);
 
 <template>
   <div v-if="visible" class="np" :class="[`r-${rarity}`, { happy, hatching, thinking }]">
-    <Transition name="np-bubble">
-      <div v-if="bubble && !quiet" class="np-bubble" data-hit role="status" aria-live="polite" @click="hush">{{ bubble }}</div>
+    <Transition v-if="!quiet" name="np-bubble">
+      <div v-if="bubble" class="np-bubble" data-hit role="status" aria-live="polite" @click="hush">{{ bubble }}</div>
     </Transition>
     <div class="np-wrap">
       <button
@@ -75,9 +84,7 @@ onBeforeUnmount(() => { alive = false; if (blinkTimer) clearTimeout(blinkTimer);
         :aria-label="pet?.name || pet?.species"
         @pointerdown="emit('grab', $event)" @click="emit('tap', $event)" @contextmenu.prevent="emit('menu', $event)"
       >
-        <svg viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true">
-          <rect v-for="c in cells" :key="`${c.x}-${c.y}`" :x="c.x" :y="c.y" width="1" height="1" :fill="c.c" />
-        </svg>
+        <PetArt :species="species" :blink="blink" :happy="happy" :egg-stage="hatching ? eggStage : undefined" />
         <span v-for="h in hearts" :key="h" class="np-heart" :style="{ '--dx': `${((h % 5) - 2) * 7}px`, '--d': `${(h % 3) * 90}ms` }" aria-hidden="true">♥</span>
       </button>
       <span v-if="thinking" class="np-badge np-dots" aria-hidden="true"><i /><i /><i /></span>

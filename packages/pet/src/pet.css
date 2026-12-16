@@ -6,7 +6,14 @@
 .np-btn { position: relative; display: grid; place-items: center; padding: 0; border: 0; background: none; cursor: grab; transition: transform .15s var(--spring); }
 .np-btn:active { cursor: grabbing; }
 .np-btn:focus-visible { outline: 2px solid #9b6cf2; outline-offset: 3px; border-radius: 8px; }
-.np-btn svg { width: 100%; height: 100%; image-rendering: pixelated; filter: drop-shadow(0 2px 0 rgba(26, 22, 38, .22)); }
+.np-art { display: grid; grid-template: 100% / 100%; place-items: center; }
+.np-art svg { width: 100%; height: 100%; image-rendering: pixelated; }
+.np-art img { max-width: 100%; max-height: 100%; -webkit-user-drag: none; }
+.np-btn .np-art { position: absolute; inset: 0; align-items: end; transform-origin: 50% 100%; filter: drop-shadow(0 2px 0 rgba(26, 22, 38, .22)); }
+@media (prefers-reduced-motion: no-preference) {
+  .np-art.breathe { animation: np-breathe 3.4s ease-in-out infinite; }
+}
+@keyframes np-breathe { 50% { transform: scale(.985, 1.03) } }
 .np.happy .np-btn { animation: np-hop .6s var(--spring); }
 @keyframes np-hop { 0% { transform: none } 35% { transform: translateY(-7px) scale(1.06, .94) } 70% { transform: translateY(0) scale(.96, 1.05) } 100% { transform: none } }
 .np.hatching .np-btn { animation: np-egg 2.2s ease-in-out; }
@@ -25,11 +32,10 @@
 .np-dots i:nth-child(3) { animation-delay: .3s; }
 @keyframes np-dot { 0%, 60%, 100% { opacity: .3; transform: none } 30% { opacity: 1; transform: translateY(-2px) } }
 /* rarity halos (the web's, without its theme variables) */
-.np.r-uncommon .np-btn svg { filter: drop-shadow(0 0 3px rgba(155, 108, 242, .6)); }
-.np.r-rare .np-btn svg { filter: drop-shadow(0 0 3px #5cd7ff) drop-shadow(0 0 9px #5cd7ff66); }
-.np.r-epic .np-btn svg { filter: drop-shadow(0 0 3px #ffd75c) drop-shadow(0 0 11px #ffd75c77); }
+.np.r-uncommon .np-btn .np-art { filter: drop-shadow(0 0 3px rgba(155, 108, 242, .6)); }
+.np.r-rare .np-btn .np-art { filter: drop-shadow(0 0 3px #5cd7ff) drop-shadow(0 0 9px #5cd7ff66); }
+.np.r-epic .np-btn .np-art { filter: drop-shadow(0 0 3px #ffd75c) drop-shadow(0 0 11px #ffd75c77); }
 .np.r-legendary .np-btn::before { content: ""; position: absolute; inset: 8%; border-radius: 50%; background: conic-gradient(#ff5c7c, #ffd75c, #6fe5a3, #5cd7ff, #b85cff, #ff5c7c); filter: blur(9px); opacity: .6; animation: np-spin 5s linear infinite; }
-.np.r-legendary .np-btn svg { position: relative; }
 @keyframes np-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) {
   .np.happy .np-btn, .np.hatching .np-btn, .np-dots i, .np.r-legendary .np-btn::before { animation: none; }
@@ -38,7 +44,7 @@
 /* the card (a right-click on the pet) */
 .np-card { width: 228px; padding: 10px 12px; border-radius: 13px; background: var(--paper); border: 1px solid rgba(26, 22, 38, .14); box-shadow: 0 2px 10px rgba(26, 22, 38, .22); color: var(--ink); font: 12px/1.35 system-ui, -apple-system, "Segoe UI", sans-serif; cursor: default; }
 .np-card-top { display: flex; align-items: center; gap: 9px; }
-.np-card-sprite { width: 40px; height: 40px; image-rendering: pixelated; flex: none; }
+.np-card-sprite { width: 40px; height: 40px; flex: none; }
 .np-card-id { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
 .np-card-id b { font-size: 14px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .np-chip { align-self: flex-start; padding: 1px 7px; border-radius: 9px; font-size: 11px; background: #ecebf2; color: #55586e; }

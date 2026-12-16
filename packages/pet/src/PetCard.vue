@@ -5,14 +5,14 @@
 // species, rarities and stats); without one, English.
 import { computed } from 'vue'
 import type { Pet } from './usePet'
-import { PET_SPRITES, petCells, type PetSpecies } from './petSprites'
+import { PET_SPRITES, type PetSpecies } from './petSprites'
+import PetArt from './PetArt.vue'
 
 const props = defineProps<{ pet: Pet, owner?: string, t?: (key: string, vars?: Record<string, string | number>) => string }>()
 const emit = defineEmits<{ (e: 'close'): void }>()
 
 const STATS = ['curiosity', 'chaos', 'nap', 'snack'] as const
-const species = computed<PetSpecies>(() => (PET_SPRITES[props.pet.species as PetSpecies] ? props.pet.species : 'blob') as PetSpecies)
-const cells = computed(() => petCells(PET_SPRITES[species.value]))
+const species = computed(() => Object.hasOwn(PET_SPRITES, props.pet.species) ? props.pet.species as PetSpecies : 'blob')
 /** a translated string, or the English given when there's no translator */
 function tr(key: string, english: string, vars?: Record<string, string | number>): string {
   return props.t ? props.t(key, vars) : english.replace(/\{\{\s*(\w+)\s*\}\}/g, (m, k: string) => (vars && k in vars ? String(vars[k]) : m))
@@ -36,9 +36,7 @@ function cap(s: string) { return s ? s[0].toUpperCase() + s.slice(1) : s }
 <template>
   <div class="np-card" data-hit role="dialog" :aria-label="title">
     <div class="np-card-top">
-      <svg class="np-card-sprite" viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true">
-        <rect v-for="c in cells" :key="`${c.x}-${c.y}`" :x="c.x" :y="c.y" width="1" height="1" :fill="c.c" />
-      </svg>
+      <PetArt class="np-card-sprite" :species="species" portrait />
       <div class="np-card-id">
         <b>{{ title }}</b>
         <span class="np-chip" :class="`r-${rarity}`">{{ tr(`pet.rarity.${rarity}`, rarity) }} · {{ speciesName }}</span>

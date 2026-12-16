@@ -12,6 +12,7 @@
 //   electron . --background         no window at start, just the pet and the tray (how login starts it)
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+import type { PetInfo } from '@nem-agent/pet'
 import { app, type BrowserWindow, dialog, Menu, Notification, screen, shell } from 'electron'
 import { autostartEnabled, BACKGROUND_FLAG, setAutostart } from './autostart'
 import { Demo } from './demo'
@@ -80,7 +81,6 @@ const dist = join(__dirname, '..')
 // notification daemon on Linux reads the icon by path
 const assets = join(app.isPackaged ? app.getAppPath().replace(/app\.asar$/, 'app.asar.unpacked') : app.getAppPath(), 'assets')
 
-interface PetInfo { pet: { muted?: boolean } | null, egg: boolean }
 interface PairResult { status: NemdStatus, companions: Companion[] }
 
 let settings: Settings = { petVisible: true }
@@ -98,6 +98,8 @@ let status: NemdStatus | null = null
 /** refreshes the tray and the settings when Peek's pause ends */
 let peekResumeTimer: ReturnType<typeof setTimeout> | undefined
 let petInfo: PetInfo | null = null
+let petSkin: PetInfo['skin'] = '2d'
+let skinRevision = 0
 let companions: Companion[] = []
 let presence: PresenceWatch | null = null
 let reconnectMs = 1000
@@ -410,7 +412,7 @@ function setPetOnTop(on: boolean) {
     fullscreen?.forget() // the new window starts shown; the next look hides it again if a full-screen window is still there
     void fresh.ready.then(() => {
       if (overlay !== fresh) return
-      if (petInfo) fresh.send('overlay:info', { ...petInfo, owner: companionName() })
+      sendPetInfo()
       refresh()
     })
   }
@@ -563,12 +565,21 @@ async function unpair() {
 
 // --- nemd ------------------------------------------------------------------------------------
 
+function sendPetInfo() {
+  if (petInfo) overlay?.send('overlay:info', { ...petInfo, skin: petSkin, owner: companionName() })
+}
+
 async function refreshPet() {
   if (!nemd || !status?.paired || !status.companion) { petInfo = null; return }
+  const companion = status.companion
+  const revision = skinRevision
   try {
     const info = await nemd.call<PetInfo>('pet.get')
+    if (!status?.paired || companion !== status.companion) return
+    // A live preference change can arrive while a reconnect fetch is in flight.
+    if (skinRevision === revision) petSkin = info.skin
     petInfo = { pet: info.pet, egg: !!info.egg }
-    overlay?.send('overlay:info', { ...petInfo, owner: companionName() })
+    sendPetInfo()
   }
   catch (e) {
     console.error('pet.get:', (e as Error).message)
@@ -604,6 +615,10 @@ function onNemdEvent(event: string, data: Record<string, unknown>) {
       void sky?.handle(data as unknown as Parameters<SkyShare['handle']>[0])
       break
     case 'chat': {
+      if (data.type === 'pet' && data.kind === 'skin') {
+        skinRevision++
+        petSkin = data.skin === 'pixel' ? 'pixel' : '2d'
+      }
       overlay?.send('overlay:frame', data)
       if (data.type === 'pet' && (data.kind === 'hatch' || data.kind === 'update') && data.pet) {
         petInfo = { pet: data.pet as PetInfo['pet'], egg: false }

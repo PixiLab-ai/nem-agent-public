@@ -1,6 +1,7 @@
 html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; user-select: none; -webkit-user-select: none; }
 .stage { position: fixed; inset: 0; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 12px; box-sizing: border-box; }
-.sky-guide { position: absolute; width: 24px; height: 24px; left: calc(50% - 12px); top: calc(50% - 12px); filter: drop-shadow(0 1px 2px #160936aa); pointer-events: none; }
+/* Overlay.guide aims from 44px above the window floor in both skins (12 + 20 + 12). */
+.sky-guide { position: absolute; width: 24px; height: 24px; left: calc(50% - 12px); bottom: 20px; filter: drop-shadow(0 1px 2px #160936aa); pointer-events: none; }
 .column { display: flex; flex-direction: column; align-items: center; gap: 8px; }
 
 /* Peek is on: two small eyes at the pet's side (it never watches in secret). In the sprite's own box
