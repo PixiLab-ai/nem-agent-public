@@ -2,11 +2,13 @@
 
 All notable changes to the Nemini desktop app. Versions follow [semver](https://semver.org).
 
-## Unreleased
+## 0.1.0-alpha.8 — 2026-12-16
 
 - **NemSky (ALPHA).** Share a screen in a voice call or text chat. Your companion can point
   things out and, with your permission, click or scroll. They can pick the wrong spot.
   Move your mouse during the one-second preview to cancel.
+- **Live vision** is optional on supported calls. Turn it on when you choose a screen
+  so your companion can follow changes as you talk. It starts off each time you share.
 - **2D pets on your desktop.** Choose **2D** or **Pixel art** in the Village or House and
   your desktop pet follows suit. Tap a 2D pet for a jump or spin. They sometimes react
   when they speak, grab a snack or take a nap.

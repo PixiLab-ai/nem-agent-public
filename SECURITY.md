@@ -47,9 +47,14 @@ their own.
   a sent image. The app keeps a requested still in memory for up to 30 seconds. Text derived from
   it can reach your configured chat provider and appear in conversation history. Use the
   sharing bar or tray to stop. Sharing ends on disconnect.
+- **Live vision** starts off each time you share. If you turn it on during a supported
+  voice call, Nemini can automatically send images of the selected display up to once
+  a second, including any visible notifications. It checks less often when the call
+  goes quiet. Stop sharing to end live vision. You choose separately whether to allow
+  clicks and scrolling.
 - **Click and scroll** is optional on Windows, macOS and Linux with X11. Choosing it in
   the picker authorizes requested navigation until sharing stops. A request can send one
-  left click or short scroll automatically after a 1.5 second preview. Move the mouse
+  left click or short scroll automatically after a one-second preview. Move the mouse
   during the preview to cancel, or press Escape to end sharing. Speaking again can cancel
   a pending preview during a call. Nemini checks the target before input and requests
   a fresh screen image afterwards to check the outcome. Recognition can be wrong.
