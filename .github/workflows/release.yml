@@ -1,7 +1,7 @@
 # Release builds. On a version tag (v1.2.3) — or by hand — build the installers on Linux, macOS and
 # Windows and upload them, with the latest*.yml files the app's updater reads, to a DRAFT GitHub
-# release of the public repository. A person checks the draft and publishes it; until then no
-# installed app sees it. Signing and notarization run when their secrets exist; without them the
+# release of the public repository. The tag can appear in the updater feed before the draft
+# files are public. Signing and notarization run when their secrets exist; without them the
 # builds are unsigned. The process: _docs/release.md (internal).
 name: release
 
@@ -9,6 +9,11 @@ on:
   push:
     tags: ['v*.*.*']
   workflow_dispatch:
+    inputs:
+      mac_tag:
+        description: 'Rebuild only macOS for an existing draft tag (leave empty for all platforms)'
+        type: string
+        required: false
 
 permissions:
   contents: write
@@ -20,16 +25,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-            target: linux
-          - os: macos-latest
-            target: mac
-          - os: windows-latest
-            target: win
-    runs-on: ${{ matrix.os }}
+        target: ${{ fromJSON(inputs.mac_tag && '["mac"]' || '["linux","mac","win"]') }}
+    runs-on: ${{ matrix.target == 'mac' && 'macos-latest' || matrix.target == 'win' && 'windows-latest' || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.mac_tag && format('refs/tags/{0}', inputs.mac_tag) || github.ref }}
 
       - uses: pnpm/action-setup@v6   # the version comes from package.json's packageManager
 
@@ -40,18 +41,23 @@ jobs:
 
       - uses: actions/setup-go@v7
         with:
-          go-version-file: daemon/go.mod
+          # macOS requires LC_UUID in both the test executables and the shipped daemon.
+          # Go's internal linker emits it by default starting with Go 1.24.
+          go-version: ${{ matrix.target == 'mac' && '1.26.x' || '' }}
+          go-version-file: ${{ matrix.target != 'mac' && 'daemon/go.mod' || '' }}
           cache-dependency-path: daemon/go.sum
 
       - run: pnpm install --frozen-lockfile
 
       - name: The tag matches the app's version
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: inputs.mac_tag || startsWith(github.ref, 'refs/tags/v')
         shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.mac_tag || github.ref_name }}
         run: |
           v=$(node -p "require('./apps/desktop/package.json').version")
-          if [ "v$v" != "$GITHUB_REF_NAME" ]; then
-            echo "apps/desktop/package.json says $v, the tag is $GITHUB_REF_NAME"
+          if [ "v$v" != "$RELEASE_TAG" ]; then
+            echo "apps/desktop/package.json says $v, the tag is $RELEASE_TAG"
             exit 1
           fi
 
