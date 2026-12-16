@@ -187,6 +187,7 @@ for (const platform of ['darwin', 'win32', 'linux']) {
     const pending = ask('click', 2)
     await new Promise(resolve => setImmediate(resolve))
     assert.ok(windows[1].transparent && windows[2].transparent)
+    assert.match(windows[2].html, /animation:wait 1000ms/)
     assert.equal(calls.some(c => c[1].approve), false)
     assert.equal(keys.has('F8'), false)
     await pending
@@ -256,16 +257,20 @@ test('interruption cancels the exact preview, keeps the share without sending in
 })
 
 test('withdrawal during the final check cancels the input', async t => {
-  const { share, calls, open, ask, keys } = fixture(2, 'darwin', true)
+  const { share, calls, open, ask, keys, desktopCapturer } = fixture(2, 'darwin', true)
   t.after(() => share.stop())
   await open()
   await share.handle({ type: 'capture', ticket: 'grant', id: 1, prepare: true })
-  const pending = ask('click', 2)
-  await new Promise(resolve => setImmediate(resolve))
-  assert.equal(keys.has('F8'),false)
-  await new Promise(resolve => setTimeout(resolve, 1530))
-  await ask('cancel', 2)
-  await pending
+  const getSources = desktopCapturer.getSources
+  let checked = false
+  desktopCapturer.getSources = async opts => {
+    checked = true
+    assert.equal(keys.has('F8'), false)
+    await ask('cancel', 2)
+    return getSources(opts)
+  }
+  await ask('click', 2)
+  assert.equal(checked, true)
   assert.equal(share.active, true)
   assert.equal(calls.some(c => c[1].approve), false)
 })
