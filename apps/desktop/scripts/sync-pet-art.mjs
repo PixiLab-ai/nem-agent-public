@@ -4,7 +4,7 @@ import { resolve } from 'node:path'
 
 const source = resolve(import.meta.dirname, '../../../../swarm/public/pet-painted')
 const dest = resolve(import.meta.dirname, '../src/overlay/public/pet-painted')
-const { pets, egg_poses } = JSON.parse(readFileSync(resolve(source, 'manifest.json'), 'utf8'))
+const { pets, poses, egg_poses } = JSON.parse(readFileSync(resolve(source, 'manifest.json'), 'utf8'))
 function copy(species, poses) {
   mkdirSync(resolve(dest, species), { recursive: true })
   for (const pose of poses) {
@@ -12,5 +12,5 @@ function copy(species, poses) {
     copyFileSync(resolve(source, file), resolve(dest, file))
   }
 }
-for (const species of Object.keys(pets)) copy(species, ['idle', 'idle_blink', 'happy'])
+for (const species of Object.keys(pets)) copy(species, poses)
 copy('egg', egg_poses)

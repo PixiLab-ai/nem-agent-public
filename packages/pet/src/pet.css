@@ -14,6 +14,56 @@
   .np-art.breathe { animation: np-breathe 3.4s ease-in-out infinite; }
 }
 @keyframes np-breathe { 50% { transform: scale(.985, 1.03) } }
+/* The drawings move inside the hit box. Keep room for the halo on X11 and
+   leave the pointer, bubble, hearts and drag target in place. */
+@media (prefers-reduced-motion: no-preference) {
+  .np-art[data-act] { animation-timing-function: ease-in-out; }
+  .np-art[data-act="pet"] { animation-name: np-delight; }
+  .np-art[data-act="jump"] { animation-name: np-jump; }
+  .np-art[data-act="spin"] { animation-name: np-turn; }
+  .np-art[data-act="run"] { animation-name: np-zoom; }
+  .np-art[data-act="sit"] { animation-name: np-sit; }
+  .np-art[data-act="surprise"] { animation-name: np-startle; }
+  .np-art[data-act="snack"] { animation-name: np-nibble; }
+  .np-art[data-act="nap"] { animation-name: np-nap; }
+}
+@keyframes np-delight {
+  15%, 46% { transform: translateY(-8px) rotate(4deg) }
+  30%, 60% { transform: scale(1.05, .94) rotate(-3deg) }
+  77% { transform: rotate(3deg) }
+}
+@keyframes np-jump {
+  17% { transform: scale(1.08, .89) }
+  48% { transform: translateY(-16px) scale(.97, 1.03) }
+  78% { transform: scale(1.08, .9) }
+  92% { transform: scale(.98, 1.02) }
+}
+@keyframes np-turn {
+  17%, 67% { transform: translateY(-5px) scaleX(.06) }
+  34%, 50% { transform: translateY(0) scaleX(-1) }
+  84% { transform: translateY(0) scaleX(1) }
+}
+@keyframes np-zoom {
+  16%, 83% { transform: translate(-4px, -5px) rotate(-5deg) }
+  33%, 67% { transform: scale(1.05, .95) }
+  50% { transform: translate(4px, -5px) rotate(5deg) }
+}
+@keyframes np-sit { 10% { transform: scale(1.04, .94) } 25% { transform: none } }
+@keyframes np-startle {
+  14% { transform: translateY(-6px) scale(.95, 1.08) }
+  30% { transform: scale(1.04, .97) }
+  45% { transform: rotate(-4deg) }
+  58% { transform: rotate(3deg) }
+}
+@keyframes np-nibble {
+  9%, 26%, 43%, 60%, 77% { transform: rotate(5deg) scale(1.02, .94) }
+  17%, 34%, 51%, 68% { transform: rotate(-1deg) }
+  90% { transform: translateY(-4px) }
+}
+@keyframes np-nap {
+  6%, 45%, 85% { transform: scale(1.03, .95) }
+  25%, 65% { transform: scale(.99, 1.03) }
+}
 .np.happy .np-btn { animation: np-hop .6s var(--spring); }
 @keyframes np-hop { 0% { transform: none } 35% { transform: translateY(-7px) scale(1.06, .94) } 70% { transform: translateY(0) scale(.96, 1.05) } 100% { transform: none } }
 .np.hatching .np-btn { animation: np-egg 2.2s ease-in-out; }

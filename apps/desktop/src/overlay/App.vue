@@ -21,7 +21,7 @@ const owner = ref('')
 const peeking = ref(false)
 const guide = ref<number>()
 let cardTimer: ReturnType<typeof setTimeout> | null = null
-let dragging = false
+const dragging = ref(false)
 let hovering = false
 const offs: (() => void)[] = []
 
@@ -58,7 +58,7 @@ function onChat(f: ChatFrame) {
 async function doTap() {
   if (hatching.value || !pet.value) return
   burst(3)
-  sprite.value?.hop()
+  sprite.value?.tapped()
   try {
     const r = await window.nem.tap() as { pet?: Pet, line?: string } | null
     if (r?.pet) pet.value = r.pet
@@ -84,14 +84,14 @@ async function onGrab(ev: PointerEvent) {
   ev.preventDefault()
   const el = ev.currentTarget as HTMLElement
   el.setPointerCapture(ev.pointerId)
-  dragging = true
+  dragging.value = true
   const started = window.nem.grabStart()
   const end = async (up: PointerEvent) => {
     el.removeEventListener('pointerup', end)
     el.removeEventListener('pointercancel', end)
     await started
     const { moved } = await window.nem.grabEnd()
-    dragging = false
+    dragging.value = false
     if (!moved && up.type === 'pointerup') void doTap()
   }
   el.addEventListener('pointerup', end)
@@ -151,7 +151,7 @@ function reportHits() {
 
 // forward mode: turn the mouse back on only over the pet
 function onMove(ev: MouseEvent) {
-  if (mode !== 'forward' || dragging) return
+  if (mode !== 'forward' || dragging.value) return
   const over = isHit(ev.clientX, ev.clientY)
   if (over !== hovering) {
     hovering = over
@@ -159,7 +159,7 @@ function onMove(ev: MouseEvent) {
   }
 }
 function onLeave() {
-  if (mode !== 'forward' || dragging || !hovering) return
+  if (mode !== 'forward' || dragging.value || !hovering) return
   hovering = false
   window.nem.hover(false)
 }
@@ -193,7 +193,7 @@ onBeforeUnmount(() => {
     <div class="column">
       <PetCard v-if="card && pet && !pet.muted" :pet="pet" :owner="owner" :t="t" @close="card = false" />
       <!-- the eyes go in the sprite's own box: beside the pet, not at the top of the bubble above it (a tester, 2026-10-21) -->
-      <PetSprite ref="sprite" :scale="4" :thinking="thinking" :mood="mood" :quiet="card" @tap="onTap" @grab="onGrab" @menu="onMenu">
+      <PetSprite ref="sprite" :scale="4" :thinking="thinking" :mood="mood" :quiet="card" :busy="dragging || guide != null" @tap="onTap" @grab="onGrab" @menu="onMenu">
         <template #side>
           <svg v-if="guide != null" class="sky-guide" data-shape aria-hidden="true" viewBox="0 0 24 24"
             :style="{ transform: 'rotate(' + guide + 'rad) translateX(58px)' }">

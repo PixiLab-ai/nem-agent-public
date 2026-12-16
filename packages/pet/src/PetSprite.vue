@@ -7,6 +7,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { usePet } from './usePet'
 import { PET_SPRITES, type PetSpecies } from './petSprites'
+import { acts, reactionPicker, type PetAct, type Trigger } from './petReactions'
 import PetArt from './PetArt.vue'
 
 const props = defineProps<{
@@ -18,6 +19,8 @@ const props = defineProps<{
   mood?: string
   /** something sits above the pet (its card): no bubble meanwhile */
   quiet?: boolean
+  /** The shell is guiding the pointer or the human is moving the pet. */
+  busy?: boolean
 }>()
 const emit = defineEmits<{ (e: 'tap', ev: MouseEvent): void, (e: 'grab', ev: PointerEvent): void, (e: 'menu', ev: MouseEvent): void }>()
 
@@ -62,15 +65,76 @@ function scheduleBlink() {
   }, 3000 + Math.random() * 3000)
 }
 
-function hop() {
-  happy.value = true
-  setTimeout(() => { happy.value = false }, 650)
+const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+const paused = ref(document.hidden || reduced.matches)
+function syncPause() { paused.value = document.hidden || reduced.matches }
+const act = ref<PetAct>()
+const pick = reactionPicker()
+let endAct: ReturnType<typeof setTimeout> | undefined
+let idleTimer: ReturnType<typeof setTimeout> | undefined
+let endHop: ReturnType<typeof setTimeout> | undefined
+const canAct = computed(() => skin.value === '2d' && visible.value && !!species.value &&
+  !paused.value && !props.quiet && !hatching.value)
+
+function stopAct() {
+  clearTimeout(endAct)
+  act.value = undefined
 }
 
-defineExpose({ hop })
-watch(spoke, hop)
-onMounted(scheduleBlink)
-onBeforeUnmount(() => { alive = false; if (blinkTimer) clearTimeout(blinkTimer); if (blinkBack) clearTimeout(blinkBack) })
+function scheduleIdle() {
+  clearTimeout(idleTimer)
+  if (!canAct.value) return
+  idleTimer = setTimeout(() => {
+    if (!bubble.value && !props.thinking && !props.mood) react('idle')
+    scheduleIdle()
+  }, 180_000 + Math.random() * 180_000)
+}
+
+function react(trigger: Trigger) {
+  if (!canAct.value || (trigger !== 'tap' && (props.busy || happy.value))) return
+  if (act.value && trigger !== 'tap') return
+  const next = pick(trigger, performance.now())
+  if (!next) return
+  clearTimeout(endAct)
+  act.value = next
+  endAct = setTimeout(stopAct, acts[next].ms)
+  if (trigger !== 'idle') scheduleIdle()
+}
+
+// Keep the familiar single hop for pixel pets and for NemSky's guide.
+function hop() {
+  stopAct()
+  clearTimeout(endHop)
+  happy.value = true
+  endHop = setTimeout(() => { happy.value = false }, 650)
+}
+
+function tapped() {
+  if (skin.value === 'pixel' || reduced.matches) hop()
+  else react('tap')
+}
+
+defineExpose({ hop, tapped })
+watch(spoke, () => skin.value === 'pixel' ? hop() : react('speech'))
+watch([canAct, species, () => pet.value?.companion_uuid], () => {
+  stopAct()
+  scheduleIdle()
+}, { immediate: true })
+onMounted(() => {
+  scheduleBlink()
+  document.addEventListener('visibilitychange', syncPause)
+  reduced.addEventListener('change', syncPause)
+})
+onBeforeUnmount(() => {
+  alive = false
+  if (blinkTimer) clearTimeout(blinkTimer)
+  if (blinkBack) clearTimeout(blinkBack)
+  clearTimeout(endHop)
+  clearTimeout(idleTimer)
+  stopAct()
+  document.removeEventListener('visibilitychange', syncPause)
+  reduced.removeEventListener('change', syncPause)
+})
 </script>
 
 <template>
@@ -84,7 +148,7 @@ onBeforeUnmount(() => { alive = false; if (blinkTimer) clearTimeout(blinkTimer);
         :aria-label="pet?.name || pet?.species"
         @pointerdown="emit('grab', $event)" @click="emit('tap', $event)" @contextmenu.prevent="emit('menu', $event)"
       >
-        <PetArt :species="species" :blink="blink" :happy="happy" :egg-stage="hatching ? eggStage : undefined" />
+        <PetArt :species="species" :blink="blink" :happy="happy" :act="act" :egg-stage="hatching ? eggStage : undefined" />
         <span v-for="h in hearts" :key="h" class="np-heart" :style="{ '--dx': `${((h % 5) - 2) * 7}px`, '--d': `${(h % 3) * 90}ms` }" aria-hidden="true">♥</span>
       </button>
       <span v-if="thinking" class="np-badge np-dots" aria-hidden="true"><i /><i /><i /></span>
