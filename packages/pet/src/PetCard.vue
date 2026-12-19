@@ -36,13 +36,17 @@ function cap(s: string) { return s ? s[0].toUpperCase() + s.slice(1) : s }
 <template>
   <div class="np-card" data-hit role="dialog" :aria-label="title">
     <div class="np-card-top">
-      <PetArt class="np-card-sprite" :species="species" portrait />
+      <PetArt class="np-card-sprite" :pet="pet" :species="species" portrait />
       <div class="np-card-id">
         <b>{{ title }}</b>
         <span class="np-chip" :class="`r-${rarity}`">{{ tr(`pet.rarity.${rarity}`, rarity) }} · {{ speciesName }}</span>
       </div>
       <button type="button" class="np-card-x" :aria-label="tr('pet.close', 'Close')" @click="emit('close')">×</button>
     </div>
+    <p v-if="pet.hatchery && pet.mood" class="np-life">
+      {{ tr('pet.mood.' + pet.mood, pet.mood) }}
+      <template v-if="pet.destination"> · 🗺 {{ tr('pet.place.' + pet.destination, pet.destination) }}</template>
+    </p>
     <ul class="np-stats">
       <li v-for="k in STATS" :key="k">
         <span>{{ tr(`pet.stat.${k}`, k) }}</span>

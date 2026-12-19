@@ -15,6 +15,14 @@ export interface Pet {
   last_pet_at: string | null
   /** the human's account-wide switch: hidden and quiet everywhere */
   muted: boolean
+  /** Optional for hatchery pets. No album, notes or user data travel here. */
+  hatchery?: string
+  stage?: string
+  branch?: string
+  shiny?: boolean
+  mood?: 'ok' | 'happy' | 'hungry' | 'sleepy' | 'bored'
+  trick?: 'jump' | 'spin' | 'dance'
+  destination?: string
 }
 
 type PetSkin = 'pixel' | '2d'

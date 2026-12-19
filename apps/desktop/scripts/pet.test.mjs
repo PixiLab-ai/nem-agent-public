@@ -38,3 +38,33 @@ test('every desktop species has the local poses for every reaction', () => {
     }
   }
 })
+
+import { art, hatFor, hatStyle, pixelHats } from '../../../packages/pet/src/hatcheryArt.ts'
+
+test('linked pets bring their tricks and mood, respecting the cooldown', () => {
+  const pick = reactionPicker()
+  const pet = { hatchery: 'a', trick: 'dance', mood: 'sleepy' }
+  assert.equal(pick('tap', 0, pet), 'dance')
+  assert.equal(pick('idle', 50, pet), undefined)
+  assert.equal(pick('idle', 90000, pet), 'nap')
+  assert.equal(pick('idle', 180000, { ...pet, mood: 'hungry' }), 'snack')
+  assert.equal(pick('idle', 270000, { ...pet, mood: 'bored' }), 'run')
+})
+
+test('both skins have hats for every stage and a head position for every species', () => {
+  assert.equal(hatFor('baby'), 'shell')
+  assert.equal(hatFor('young', 'playful'), 'propeller')
+  assert.equal(hatFor('young', 'foodie'), 'toque')
+  assert.equal(hatFor('grown', 'playful/explorer'), 'explorer')
+  assert.equal(hatFor('grown', 'foodie/dreamer'), 'crown')
+  for (const hat of Object.keys(pixelHats)) {
+    const file = new URL('../src/overlay/public/pet-painted/hats/' + hat + '.webp', import.meta.url)
+    assert.equal(readFileSync(file).toString('ascii', 8, 12), 'WEBP')
+  }
+  for (const id of Object.keys(PET_SPRITES)) {
+    assert.ok(art[id]?.length === 8)
+    for (const painted of [true, false]) for (const portrait of [true, false]) {
+      for (const n of Object.values(hatStyle(id, painted, portrait))) assert.ok(parseFloat(n) >= 0 && parseFloat(n) < 100)
+    }
+  }
+})

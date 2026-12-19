@@ -93,7 +93,7 @@ function scheduleIdle() {
 function react(trigger: Trigger) {
   if (!canAct.value || (trigger !== 'tap' && (props.busy || happy.value))) return
   if (act.value && trigger !== 'tap') return
-  const next = pick(trigger, performance.now())
+  const next = pick(trigger, performance.now(), pet.value)
   if (!next) return
   clearTimeout(endAct)
   act.value = next
@@ -148,7 +148,7 @@ onBeforeUnmount(() => {
         :aria-label="pet?.name || pet?.species"
         @pointerdown="emit('grab', $event)" @click="emit('tap', $event)" @contextmenu.prevent="emit('menu', $event)"
       >
-        <PetArt :species="species" :blink="blink" :happy="happy" :act="act" :egg-stage="hatching ? eggStage : undefined" />
+        <PetArt :species="species" :pet="pet" :blink="blink" :happy="happy" :act="act" :egg-stage="hatching ? eggStage : undefined" />
         <span v-for="h in hearts" :key="h" class="np-heart" :style="{ '--dx': `${((h % 5) - 2) * 7}px`, '--d': `${(h % 3) * 90}ms` }" aria-hidden="true">♥</span>
       </button>
       <span v-if="thinking" class="np-badge np-dots" aria-hidden="true"><i /><i /><i /></span>

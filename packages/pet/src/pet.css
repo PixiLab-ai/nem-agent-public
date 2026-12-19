@@ -6,7 +6,10 @@
 .np-btn { position: relative; display: grid; place-items: center; padding: 0; border: 0; background: none; cursor: grab; transition: transform .15s var(--spring); }
 .np-btn:active { cursor: grabbing; }
 .np-btn:focus-visible { outline: 2px solid #9b6cf2; outline-offset: 3px; border-radius: 8px; }
-.np-art { display: grid; grid-template: 100% / 100%; place-items: center; }
+.np-life { margin: 6px 0 0; color: #66508c; }
+.np-art .np-hat { position: absolute; width: 38%; height: auto; transform: translate(-50%, -78%); }
+.np-art .np-hat-pixel { position: absolute; width: 43.75%; height: auto; transform: translate(-50%, -78%); }
+.np-art { position: relative; display: grid; grid-template: 100% / 100%; place-items: center; }
 .np-art svg { width: 100%; height: 100%; image-rendering: pixelated; }
 .np-art img { max-width: 100%; max-height: 100%; -webkit-user-drag: none; }
 .np-btn .np-art { position: absolute; inset: 0; align-items: end; transform-origin: 50% 100%; filter: drop-shadow(0 2px 0 rgba(26, 22, 38, .22)); }
@@ -19,6 +22,7 @@
 @media (prefers-reduced-motion: no-preference) {
   .np-art[data-act] { animation-timing-function: ease-in-out; }
   .np-art[data-act="pet"] { animation-name: np-delight; }
+  .np-art[data-act="dance"] { animation-name: np-dance; }
   .np-art[data-act="jump"] { animation-name: np-jump; }
   .np-art[data-act="spin"] { animation-name: np-turn; }
   .np-art[data-act="run"] { animation-name: np-zoom; }
@@ -31,6 +35,11 @@
   15%, 46% { transform: translateY(-8px) rotate(4deg) }
   30%, 60% { transform: scale(1.05, .94) rotate(-3deg) }
   77% { transform: rotate(3deg) }
+}
+@keyframes np-dance {
+  12%, 62% { transform: translate(-6px, -4px) rotate(-12deg) }
+  37%, 87% { transform: translate(6px, -4px) rotate(12deg) }
+  25%, 50%, 75% { transform: scale(1.05, .94) }
 }
 @keyframes np-jump {
   17% { transform: scale(1.08, .89) }
