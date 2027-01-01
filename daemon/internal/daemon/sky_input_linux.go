@@ -1,10 +1,11 @@
 package daemon
 
-// Single, locally confirmed pointer gestures on an X11 display. No keyboard
-// injection, arbitrary button numbers or shell commands.
+// Confirmed X11 gestures. The only keyboard chord is browser Find.
+// Text uses the focused search widget directly.
 import (
 	"context"
 	"os"
+	"strconv"
 
 	"github.com/jezek/xgb"
 	"github.com/jezek/xgb/xinerama"
@@ -19,6 +20,8 @@ type skyX11 struct {
 	focus, window xproto.Window
 	x, y          int16
 	xinerama      bool
+	field         skyField
+	browser       uint32
 }
 
 func openSkyInput(d skyDisplay) skyInput {
@@ -40,6 +43,13 @@ func openSkyInput(d skyDisplay) skyInput {
 
 func (p *skyX11) close() { p.c.Close() }
 
+func (p *skyX11) skyForeground() string {
+	if p.focus == xproto.WindowNone || p.focus == xproto.InputFocusPointerRoot {
+		return ""
+	}
+	return strconv.FormatUint(uint64(p.focus), 10)
+}
+
 func (p *skyX11) matches() bool {
 	if p.xinerama {
 		list, err := xinerama.QueryScreens(p.c).Reply()
@@ -60,8 +70,12 @@ func (p *skyX11) matches() bool {
 }
 
 func (p *skyX11) current() (*xproto.QueryPointerReply, xproto.Window, bool) {
+	return p.cursorWith(0)
+}
+
+func (p *skyX11) cursorWith(held uint16) (*xproto.QueryPointerReply, xproto.Window, bool) {
 	cursor, e := xproto.QueryPointer(p.c, p.root).Reply()
-	if e != nil || cursor == nil || !cursor.SameScreen || cursor.Mask&^(xproto.ModMaskLock|xproto.ModMask2) != 0 {
+	if e != nil || cursor == nil || !cursor.SameScreen || cursor.Mask&^(xproto.ModMaskLock|xproto.ModMask2) != held {
 		return nil, 0, false
 	}
 	f, e := xproto.GetInputFocus(p.c).Reply()
@@ -76,6 +90,7 @@ func (p *skyX11) arm() bool {
 	if !ok || !p.matches() {
 		return false
 	}
+	p.field, p.browser = skyField{}, 0
 	p.x, p.y, p.focus, p.window = pos.RootX, pos.RootY, f, 0
 	return true
 }
@@ -104,15 +119,53 @@ func (p *skyX11) location(r skyRequest) (int16, int16, xproto.Window) {
 }
 
 func (p *skyX11) preview(r skyRequest) bool {
-	_, _, p.window = p.location(r)
-	return p.window != 0
+	x, y, w := p.location(r)
+	p.window = w
+	if w == 0 {
+		return false
+	}
+	if r.Type == "find" || r.Type == "type_search" {
+		if !p.focused(w) {
+			return false
+		}
+		if r.Type == "find" {
+			p.browser = p.browserPID()
+			return p.browser != 0
+		}
+		return p.search(context.Background(), r, false)
+	}
+	if r.Type == "drag" || r.Type == "right_click" {
+		if !p.focused(w) {
+			p.window = 0
+			return false
+		}
+		if r.Type == "drag" {
+			if _, _, ok := p.path(r, w, x, y); !ok {
+				p.window = 0
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func (p *skyX11) apply(ctx context.Context, r skyRequest) bool {
+	if r.Type == "find" || r.Type == "type_search" {
+		if p.window == 0 || ctx.Err() != nil {
+			return false
+		}
+		defer func() { p.window = 0; p.field = skyField{}; p.browser = 0 }()
+		if r.Type == "find" {
+			return p.find(ctx, r)
+		}
+		return p.search(ctx, r, true)
+	}
 	var button byte
 	switch r.Type {
-	case "click":
+	case "click", "drag":
 		button = 1
+	case "right_click":
+		button = 3
 	case "scroll_up":
 		button = 4
 	case "scroll_down":
@@ -124,13 +177,26 @@ func (p *skyX11) apply(ctx context.Context, r skyRequest) bool {
 	if ctx.Err() != nil || w == 0 || p.window != w {
 		return false
 	}
+	var ex, ey int16
+	if (r.Type == "drag" || r.Type == "right_click") && !p.focused(w) {
+		return false
+	}
+	if r.Type == "drag" {
+		var ok bool
+		if ex, ey, ok = p.path(r, w, x, y); !ok {
+			return false
+		}
+	}
 	p.window = 0
-	if xtest.FakeInputChecked(p.c, xproto.MotionNotify, 0, 0, p.root, x, y, 0).Check() != nil {
+	if ctx.Err() != nil || xtest.FakeInputChecked(p.c, xproto.MotionNotify, 0, 0, p.root, x, y, 0).Check() != nil {
 		return false
 	}
 	cursor, focus, ok := p.current()
 	if !ok || focus != p.focus || cursor.Child != w || cursor.RootX != x || cursor.RootY != y || ctx.Err() != nil {
 		return false
+	}
+	if r.Type == "drag" {
+		return p.drag(ctx, w, x, y, ex, ey)
 	}
 	// Always release even if cancellation arrives after the press.
 	down := xtest.FakeInputChecked(p.c, xproto.ButtonPress, button, 0, 0, 0, 0, 0)

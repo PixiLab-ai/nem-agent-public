@@ -31,7 +31,7 @@ import { loadSettings, saveSettings, type Settings } from './settings'
 import { AppTray } from './tray'
 import { startUpdates, type Updates } from './updater'
 import { isNewer } from './versions'
-import { SkyShare } from './sky'
+import { canControl, SkyShare } from './sky'
 import { type Lang, pickLang, savedLang, SITE_LOCALES, type T, translator } from '../shared/i18n'
 
 const VERSION = app.getVersion()
@@ -436,8 +436,8 @@ function showMain() {
       // always said: the site remembers the last language it was opened in, so "the system's" must name it too
       // (seen 2026-12-08: back from French to the system's, the window stayed French)
       locale: SITE_LOCALES[lang],
-      userAgentTag: `NeminiDesktop/${VERSION} NemSky/1 NemSkyLive/1`,
-      onSky: (id, ticket, call) => {
+      userAgentTag: `NeminiDesktop/${VERSION} NemSky/1 NemSkyLive/1 NemSkyActivities/1${canControl() ? ' NemSkyTask/1' : ''}`, // previously through NemSkyLive/1
+      onSky: (id, ticket, call, purpose) => {
         if (!nemd || !main?.isVisible() || !key || key.base !== site || sky?.active) return
         const person = companions.find(c => c.uuid === id)
         if (!person) return
@@ -450,7 +450,7 @@ function showMain() {
           if (petShouldShow() && !petInfo?.egg && status?.companion === id)
             return overlay?.guide(display, x, y)
         })
-        void sky.open(main, id, ticket, person.name, call)
+        void sky.open(main, id, ticket, person.name, call, purpose)
       },
       // a key is only ever sent to the site it was made on
       key: () => (key && key.base === site ? key.key : null),

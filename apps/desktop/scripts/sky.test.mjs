@@ -8,7 +8,7 @@ import { transformSync } from 'esbuild'
 
 const code = transformSync(readFileSync(new URL('../src/main/sky.ts', import.meta.url), 'utf8'), { loader: 'ts', format: 'cjs' }).code
 
-function fixture(response, platform = 'linux', allowInput = false, watch = false) {
+function fixture(response, platform = 'linux', allowInput = false, watch = false, extras = false, packaged = false) {
   const callsOfPicker = []
   const keys = new Map()
   const cursor = { x: 40, y: 30 }
@@ -46,11 +46,15 @@ function fixture(response, platform = 'linux', allowInput = false, watch = false
     return [{ display_id: '42', thumbnail: image(640, 360) }, { display_id: '90', thumbnail: image(3200, 1800) }]
   } }
   const electron = {
-    BrowserWindow, screen, desktopCapturer,
+    app: { isPackaged: packaged }, BrowserWindow, screen, desktopCapturer,
     globalShortcut: { register: (k, cb) => { keys.set(k, cb); return true }, unregister: k => keys.delete(k) },
     dialog: { showMessageBox: async (_, opts) => {
       assert.equal(opts.defaultId, 0)
       assert.equal(opts.cancelId, 0)
+      if (opts.checkboxLabel === 'sky.extra') {
+        assert.equal(opts.checkboxChecked, false)
+        return { response, checkboxChecked: extras }
+      }
       if (!opts.buttons.includes('sky.request')) return { response }
       assert.deepEqual([...opts.buttons], ['dialog.cancel', 'sky.pointOnly', 'sky.request'])
       callsOfPicker.push(opts.detail)
@@ -63,10 +67,81 @@ function fixture(response, platform = 'linux', allowInput = false, watch = false
     process: { platform, env: { DISPLAY: ':test', XDG_SESSION_TYPE: 'x11' } } })
   const daemon = { call: async (method, p) => { calls.push([method, { ...p }]) } }
   const share = new module.exports.SkyShare(daemon, k => k, () => {})
-  const open = (call = false) => share.open({ isVisible: () => true }, 'companion', 'grant', 'Companion', call)
+  const open = (call = false, purpose) => share.open({ isVisible: () => true }, 'companion', 'grant', 'Companion', call, purpose)
   const ask = (type, id, ticket = 'grant') => share.handle({ type, id, ticket, x: .25, y: .5, frame: 1 })
   return { share, calls, windows, open, ask, screen, desktopCapturer, cursor, keys, callsOfPicker }
 }
+
+test('guide and play never offer or grant control even on supported displays', async () => {
+  const { open, share, calls, callsOfPicker, windows } = fixture(1, 'win32', true)
+  await open(false, 'point')
+  assert.equal(callsOfPicker.length, 0)
+  assert.equal(calls[0][0], 'sky.open')
+  assert.equal(calls[0][1].display, undefined)
+  assert.ok(windows[0].html.includes('sky.pointOnly'))
+  share.stop()
+})
+
+test('a task requires the exact native prompt and never also enables live samples', async t => {
+  const { open, share, calls } = fixture(1, 'win32', true, true)
+  t.after(() => share.stop())
+  await open(true, 'task')
+  assert.equal(calls[0][1].watch, false)
+  assert.equal(calls[0][1].task, true)
+  const msg = { type: 'start_task', ticket: 'grant', task_id: 'episode', id: 1, goal: 'Find the video' }
+  await share.handle({ ...msg, type: 'capture', prepare: true })
+  assert.equal(calls.at(-1)[1].ok, false)
+  await share.handle(msg)
+  assert.equal(calls.at(-1)[1].task_id, 'episode')
+  assert.equal(calls.at(-1)[1].approve, true)
+  await share.handle(msg)
+  assert.equal(calls.at(-1)[1].ok, false)
+  await share.handle({ ...msg, type: 'capture', prepare: true, task_id: 'different' })
+  assert.equal(calls.some(([type]) => type === 'capture'), false)
+})
+
+test('a task cannot add gestures without a local Linux trial opt-in', async () => {
+  for (const [platform, allow, packaged] of [['linux', false, false], ['linux', true, true], ['win32', true, false], ['darwin', true, false], ['linux', true, false]]) {
+    const { share, calls, windows, open } = fixture(1, platform, false, false, allow, packaged)
+    try {
+      await open(false, 'task')
+      const available = platform === 'linux' && allow && !packaged
+      assert.equal(calls[0][1].gestures.drag, available)
+      assert.equal(calls[0][1].gestures.right_click, available)
+      const msg = { ticket: 'grant', task_id: 'episode', x: .3, y: .4 }
+      await share.handle({ ...msg, id: 1, type: 'start_task', goal: 'Move the slider' })
+      await share.handle({ ...msg, id: 2, type: 'capture', prepare: true })
+      await share.handle({ ...msg, id: 3, type: 'drag', frame: 2, end: { x: .75, y: .4 } })
+      if (available) {
+        assert.equal(calls.at(-1)[1].approve, true)
+        assert.ok(windows[1].html.includes('stroke-dasharray'))
+        assert.ok(windows[2].html.includes('sky.drag'))
+      } else {
+        assert.equal(calls.at(-1)[1].ok, false)
+        assert.equal(windows.length, 1)
+      }
+    } finally { share.stop() }
+  }
+})
+
+test('search previews the exact locally confirmed literal and never presses Enter', async t => {
+  const { share, calls, windows, open } = fixture(1, 'linux', false, false, true)
+  t.after(() => share.stop())
+  await open(false, 'task')
+  assert.equal(calls[0][1].gestures.type_search, true)
+  const msg = { ticket: 'grant', task_id: 'episode', x: .3, y: .4 }
+  await share.handle({ ...msg, id: 1, type: 'start_task', goal: 'Find "Café Été" on this page' })
+  await share.handle({ ...msg, id: 2, type: 'capture', prepare: true })
+  for (const text of ['Other', '<img>', 'Café Été\n', '']) {
+    await share.handle({ ...msg, id: 3, type: 'type_search', frame: 2, text })
+    assert.equal(calls.at(-1)[1].ok, false)
+  }
+  assert.equal(windows.length, 1)
+  await share.handle({ ...msg, id: 4, type: 'type_search', frame: 2, text: 'Café Été' })
+  assert.ok(windows[2].html.includes('<bdi dir="auto">Café Été</bdi>'))
+  assert.equal(calls.at(-1)[1].approve, true)
+  assert.equal(calls.at(-1)[1].text, undefined)
+})
 
 test('live samples need a call and a separate grant, even with input enabled', async () => {
   for (const [call, watch] of [[false, true], [true, false]]) {
@@ -158,6 +233,35 @@ test('the arrow flips at the bottom right and never spills onto another display'
   assert.equal(marker.opts.x + marker.opts.width, 0)
   assert.equal(marker.opts.y + marker.opts.height, 1020)
   assert.ok(marker.html.includes('translate(83 83) scale(-1 -1)'))
+})
+
+test('a read-only path stays on the negative-origin display and verifies both endpoints', async t => {
+  const { share, open, calls, windows, ask, desktopCapturer } = fixture(2)
+  t.after(() => share.stop())
+  await open(false, 'point')
+  assert.equal(calls[0][1].gestures.path, true)
+  const mark = (id, x) => share.handle({ type: 'mark', ticket: 'grant', frame: id - 1, id, x: 0, y: 1, warm: true, end: { x, y: 0 } })
+  await ask('capture', 1)
+  await mark(2, 1)
+  const path = windows[1]
+  assert.equal(path.transparent, true)
+  assert.ok(path.html.includes('translate(0 899) rotate('))
+  assert.ok(path.html.includes('translate(1599 0) rotate('))
+  assert.equal(path.opts.x, -1600)
+  assert.equal(path.opts.y, 120)
+  assert.equal(path.opts.x + path.opts.width, 0)
+  assert.equal(calls.filter(([op]) => op === 'crop').length, 4)
+  assert.equal(calls.at(-1)[1].ok, true)
+  await ask('capture', 3)
+  assert.ok(path.closed)
+  desktopCapturer.colour++
+  await mark(4, 1)
+  assert.equal(calls.at(-1)[1].ok, false)
+  await ask('capture', 5)
+  await mark(6, -1)
+  assert.equal(calls.at(-1)[1].ok, false)
+  assert.equal(windows.length, 2)
+  assert.ok(!calls.some(([, p]) => p?.approve))
 })
 
 test('Stop while the OS picker is pending drops the late image', async () => {

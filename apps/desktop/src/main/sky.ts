@@ -1,8 +1,9 @@
-import { BrowserWindow, desktopCapturer, dialog, globalShortcut, screen, type Display, type NativeImage } from 'electron'
+import { app, BrowserWindow, desktopCapturer, dialog, globalShortcut, screen, type Display, type NativeImage } from 'electron'
 import type { Nemd } from './nemd'
 import type { T } from '../shared/i18n'
 
-interface Request { force?: boolean, warm?: boolean, prepare?: boolean, ticket: string, type: string, id: number, frame: number, x: number, y: number }
+interface Point { x: number, y: number }
+interface Request { text?: string, end?: Point, force?: boolean, warm?: boolean, prepare?: boolean, ticket: string, type: string, id: number, frame: number, x: number, y: number, task_id?: string, goal?: string, step?: number }
 
 // Start the cancellation window only once both local surfaces are visible.
 const previewMs = 1000
@@ -11,7 +12,7 @@ const previewMs = 1000
 function geometry(d: Display) {
   return JSON.stringify([d.id, d.bounds, d.scaleFactor, d.rotation])
 }
-function canControl() {
+export function canControl() {
   return process.platform === 'win32' || process.platform === 'darwin'
     || (process.platform === 'linux' && process.env.XDG_SESSION_TYPE === 'x11' && !!process.env.DISPLAY)
 }
@@ -68,7 +69,8 @@ function sceneChanged(old: Uint8Array | undefined, now: Uint8Array) {
 }
 
 // Verify locally after the cancellation countdown. Even the confirmation image stays local.
-function unchanged(before: NativeImage, after: NativeImage, r: Request) {
+function unchanged(before: NativeImage, after: NativeImage, r: Point & { end?: Point }) {
+  if (r.end && !unchanged(before, after, r.end)) return false
   const { width, height } = before.getSize()
   const size = after.getSize()
   if (size.width !== width || size.height !== height || width < 48 || height < 48) return false
@@ -112,10 +114,31 @@ async function surface(html: string, x: number, y: number, width: number, height
 
 // The tip stays on the pixel. Flip the tail inward at display edges, and
 // keep the whole window in bounds so the window manager cannot nudge the tip.
-async function pointer(d: Display, x: number, y: number) {
+async function pointer(d: Display, x: number, y: number, end?: Point) {
   const b = d.bounds
   const dx = Math.min(b.width - 1, Math.round(x * b.width))
   const dy = Math.min(b.height - 1, Math.round(y * b.height))
+  if (end) {
+    // Limit the transparent surface to the two endpoints, even on a
+    // display whose origin is negative. Coordinates here are logical DIPs.
+    const ex = Math.min(b.width - 1, Math.round(end.x * b.width))
+    const ey = Math.min(b.height - 1, Math.round(end.y * b.height))
+    const left = Math.max(0, Math.min(dx, ex) - 18)
+    const top = Math.max(0, Math.min(dy, ey) - 18)
+    const width = Math.min(b.width, Math.max(dx, ex) + 19) - left
+    const height = Math.min(b.height, Math.max(dy, ey) + 19) - top
+    const angle = Math.atan2(ey - dy, ex - dx) * 180 / Math.PI
+    const html = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
+      <g transform="translate(${dx-left} ${dy-top}) rotate(${angle})" stroke-linejoin="round" stroke-linecap="round">
+        <path d="M0 0 H${Math.hypot(ex-dx, ey-dy)}" stroke="#291647" stroke-width="6"/>
+        <path d="M0 0 H${Math.hypot(ex-dx, ey-dy)}" stroke="#cdb6ff" stroke-width="3" stroke-dasharray="6 6"/>
+        <circle r="8" fill="#7841ef" stroke="white" stroke-width="2.5"/>
+      </g>
+      <path transform="translate(${ex-left} ${ey-top}) rotate(${angle})" d="M0 0 L-14 -9 L-10 0 L-14 9 Z"
+        stroke="white" stroke-width="2.25" stroke-linejoin="round" fill="#5923c6"/>
+    </svg>`
+    return surface(html, b.x + left, b.y + top, width, height)
+  }
   const left = Math.max(0, Math.min(dx - 42, b.width - 84))
   const top = Math.max(0, Math.min(dy - 42, b.height - 84))
   const sx = b.width - dx < 40 ? -1 : 1
@@ -148,6 +171,8 @@ export class SkyShare {
   private bar?: BrowserWindow
   private marker?: BrowserWindow
   private control = false
+  private task?: { win: BrowserWindow, name: string, display: string, id?: string, goal?: string, extra: boolean }
+  private taskTimer?: ReturnType<typeof setTimeout>
   private watch = false
   private sampling = false
   private thumbnail?: Uint8Array
@@ -167,7 +192,7 @@ export class SkyShare {
   constructor(private daemon: Nemd, private t: T, private changed: () => void,
     private guide?: (display: Display, x: number, y: number) => (() => void) | undefined) {}
 
-  async open(win: BrowserWindow, companion: string, ticket: string, name: string, call = false) {
+  async open(win: BrowserWindow, companion: string, ticket: string, name: string, call = false, purpose?: 'point' | 'task') {
     if (this.active) return
     this.ticket = ticket
     const displays = screen.getAllDisplays()
@@ -178,19 +203,28 @@ export class SkyShare {
         message: this.t('sky.question', { name }), detail: this.t('sky.detail'),
       }
       const cancel = this.t('dialog.cancel')
-      const offer = canControl()
+      // The page can narrow a share to pointing. Only a native choice can ever add input.
+      const task = purpose === 'task'
+      if (task && !canControl()) { this.stop(); return }
+      const offer = !purpose && canControl()
       // Offer live observation once, on the last native consent dialog.
       // Neither the page nor the server can preselect it.
-      const liveChoice = call ? { checkboxLabel: this.t('sky.watch'), checkboxChecked: false } : {}
+      const liveChoice = call && !task ? { checkboxLabel: this.t('sky.watch'), checkboxChecked: false } : {}
+      // Extra inputs are available only in the unpackaged Linux trial.
+      // No bundled desktop, task goal or server flag can opt the owner in.
+      const trial = task && process.platform === 'linux' && !app.isPackaged
+      let extra = false
       let index = 0
       if (!offer || displays.length !== 1) {
         const { response, checkboxChecked } = await dialog.showMessageBox(win, {
           ...picker, ...(!offer ? liveChoice : {}), buttons: [cancel, ...choices],
+          ...(trial ? { checkboxLabel: this.t('sky.extra'), checkboxChecked: false } : {}),
         })
         if (this.ticket !== ticket) return
         index = response - 1
         if (!displays[index] || !win.isVisible()) { this.stop(); return }
-        this.watch = !offer && call && checkboxChecked === true
+        extra = trial && checkboxChecked === true
+        this.watch = !task && !offer && call && checkboxChecked === true
       }
       // A missed checkbox used to look like a companion refusing to click.
       // Make both modes explicit, with Cancel still the keyboard default.
@@ -205,9 +239,10 @@ export class SkyShare {
         this.watch = call && checkboxChecked === true
       }
       const display = this.selected = displays[index]
+      if (task) this.task = { win, name, display: choices[index], extra }
       if (!screen.getAllDisplays().some(d => geometry(d) === geometry(display))) { this.stop(); return }
       const b = display.workArea
-      const mode = (this.watch ? this.t('sky.live') + ' · ' : '') + (this.control ? this.t('sky.control') : this.t('sky.pointOnly'))
+      const mode = task ? this.t('sky.task') : (this.watch ? this.t('sky.live') + ' · ' : '') + (this.control ? this.t('sky.control') : this.t('sky.pointOnly'))
       const barWidth = this.watch ? 350 : 252
       const bar = await surface('<a href="nemini-app://stop/" style="text-decoration:none;color:white;background:#992346;padding:8px 16px;border-radius:20px">● ' + mode + ' · ' + this.t('sky.stop') + '</a>',
         b.x + Math.round((b.width - barWidth) / 2), b.y + 8, barWidth, 42, this.stop)
@@ -216,7 +251,7 @@ export class SkyShare {
       bar.on('closed', () => { if (this.ticket === ticket) this.stop() })
       bar.showInactive()
       this.esc = globalShortcut.register('Escape', this.stop)
-      if (this.control && !this.esc) {
+      if ((task || this.control) && !this.esc) {
         this.stop()
         dialog.showErrorBox('NemSky', this.t('sky.shortcut'))
         return
@@ -224,7 +259,7 @@ export class SkyShare {
       screen.on('display-removed', this.stop)
       screen.on('display-metrics-changed', this.stop)
       this.changed()
-      await this.daemon.call('sky.open', { companion, ticket, watch: this.watch, display: this.control ? inputBounds(display) : undefined })
+      await this.daemon.call('sky.open', { companion, ticket, watch: this.watch, task, gestures: { path: purpose === 'point', right_click: extra, drag: extra, find: extra, type_search: extra }, display: task || this.control ? inputBounds(display) : undefined })
       if (this.ticket !== ticket) void this.daemon.call('sky.stop', { ticket }).catch(() => {})
     }
     catch {
@@ -245,6 +280,8 @@ export class SkyShare {
     clearTimeout(this.clearPrime)
     this.primed = undefined
     this.control = false
+    clearTimeout(this.taskTimer)
+    this.task = undefined
     this.watch = false
     this.thumbnail = undefined
     this.selected = this.frame = undefined
@@ -272,17 +309,22 @@ export class SkyShare {
     const stale = () => this.previewID !== r.id || this.ticket !== r.ticket
     if (stale() || this.dismiss || !this.esc) return 'cancel'
     const b = display.workArea
-    const y = r.y > .7 ? b.y + 64 : b.y + b.height - 98
-    const mark = await pointer(display, r.x, r.y)
+    const duration = r.text ? 2200 : previewMs
+    const height = r.text ? 156 : 80
+    const y = r.y > .7 ? b.y + 64 : b.y + b.height - height - 18
+    // The text has already passed the same literal allowlist as the daemon.
+    const literal = r.text ? `<bdi dir="auto">${r.text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')}</bdi>` : ''
+    const mark = await pointer(display, r.x, r.y, r.end)
     try {
       if (stale()) return 'cancel'
       const prompt = await surface(`<style>
         section{position:relative;display:grid;gap:4px;padding:12px 18px;background:#201b32;color:white;border:1px solid #736690;border-radius:16px;overflow:hidden;text-align:center}
         small{color:#dbd3e8;font-size:12px}
-        section:after{content:"";position:absolute;inset:auto 0 0;height:3px;background:#ac8bff;transform-origin:left;animation:wait ${previewMs}ms linear forwards}
+        bdi{max-width:310px;font:13px/1.35 system-ui;color:#ede2ff;overflow-wrap:anywhere;white-space:pre-wrap}
+        section:after{content:"";position:absolute;inset:auto 0 0;height:3px;background:#ac8bff;transform-origin:left;animation:wait ${duration}ms linear forwards}
         @keyframes wait{to{transform:scaleX(0)}}
-      </style><section>${this.t('sky.' + r.type)}<small>${this.t('sky.cancel')}</small></section>`,
-        b.x + Math.round((b.width - 360) / 2), y, 360, 80)
+      </style><section>${this.t('sky.' + r.type)}${literal}<small>${this.t('sky.cancel')}</small></section>`,
+        b.x + Math.round((b.width - 360) / 2), y, 360, height)
       try {
         if (stale()) return 'cancel'
         const moved = watchMovement()
@@ -297,7 +339,7 @@ export class SkyShare {
           }
           this.dismiss = () => finish('cancel')
           const poll = setInterval(() => { if (moved()) finish('moved') }, 40)
-          const timer = setTimeout(() => finish(moved() ? 'moved' : ''), previewMs)
+          const timer = setTimeout(() => finish(moved() ? 'moved' : ''), duration)
         })
         if (reason) return reason
         prompt.destroy()
@@ -325,6 +367,27 @@ export class SkyShare {
     }
     try {
       if (!screen.getAllDisplays().some(d => geometry(d) === geometry(display))) { this.stop(); return }
+      if (r.type === 'start_task') {
+        const task = this.task
+        if (!task || !this.esc || task.id || !r.task_id || !r.goal || !task.win.isVisible()) { await reply(false); return }
+        task.id = r.task_id
+        task.goal = r.goal
+        // The native dialog displays the immutable goal received from this
+        // ticket. No page content, simulated key or socket can approve it.
+        const { response } = await dialog.showMessageBox(task.win, {
+          type: 'question', defaultId: 0, cancelId: 0, noLink: true,
+          buttons: [this.t('dialog.cancel'), this.t('sky.taskStart')],
+          message: this.t('sky.taskGrant', { name: task.name }),
+          detail: [task.display, r.goal, ...(task.extra ? [this.t('sky.extra')] : []), this.t('sky.taskLimits')].join('\n\n'),
+        })
+        if (this.ticket !== ticket || this.task !== task) return
+        if (response !== 1 || !task.win.isVisible()) { await reply(false); return }
+        this.control = true
+        this.taskTimer = setTimeout(this.stop, 30_000)
+        await this.daemon.call('sky.reply', { ticket, id, approve: true, task_id: task.id })
+        return
+      }
+      if (this.task && (!this.control || r.task_id !== this.task.id)) { await reply(false); return }
       if (r.type === 'cancel') {
         if (this.previewID === id) {
           this.previewID = 0
@@ -379,6 +442,16 @@ export class SkyShare {
       if (!this.frame || this.frame.id !== r.frame) { await reply(false); return }
       const max = r.type === 'crop' ? .8 : 1
       if (![r.x, r.y].every(n => Number.isFinite(n) && n >= 0 && n <= max)) { await reply(false); return }
+      const extended = r.type === 'drag' || r.type === 'right_click' || r.type === 'find' || r.type === 'type_search'
+      if (r.type === 'type_search') {
+        const quoted = this.task?.goal?.split('"')
+        if (!r.text || r.text.trim() !== r.text || !/^[\p{L}\p{N} -]{1,80}$/u.test(r.text)
+          || quoted?.length !== 3 || quoted[1] !== r.text) { await reply(false); return }
+      } else if (r.text) { await reply(false); return }
+      if (extended && (!this.task?.extra || !this.control || !r.task_id || (r.type === 'drag' && !r.end))) { await reply(false); return }
+      if (r.end && ((r.type !== 'drag' && (r.type !== 'mark' || !r.warm || this.control || this.task))
+        || ![r.end.x, r.end.y].every(n => Number.isFinite(n) && n >= 0 && n <= 1)
+        || (r.end.x === r.x && r.end.y === r.y))) { await reply(false); return }
       if (r.type === 'crop') {
         const image = this.frame.image
         const { width, height } = image.getSize()
@@ -386,7 +459,7 @@ export class SkyShare {
         await reply(true, jpeg(crop))
         return
       }
-      if (r.type === 'click' || r.type === 'scroll_up' || r.type === 'scroll_down') {
+      if (extended || r.type === 'click' || r.type === 'scroll_up' || r.type === 'scroll_down') {
         const { image, prepared } = this.frame
         this.frame = undefined
         if (!this.control || !prepared || this.previewID) { await reply(false, undefined, 'stale'); return }
@@ -394,7 +467,7 @@ export class SkyShare {
         const reason = await this.preview(display, r, image)
         if (ticket !== this.ticket || this.previewID !== id) return
         this.previewID = 0
-        if (!reason) await this.daemon.call('sky.reply', { ticket, id, approve: true })
+        if (!reason) await this.daemon.call('sky.reply', { ticket, id, approve: true, ...(this.task ? { task_id: this.task.id } : {}) })
         else await reply(false, undefined, reason)
         return
       }
@@ -403,7 +476,7 @@ export class SkyShare {
       this.frame = undefined
       if (r.warm && !unchanged(image, await snapshot(display), r)) { await reply(false); return }
       if (ticket !== this.ticket || this.captureID !== r.frame) return
-      const mark = await pointer(display, r.x, r.y)
+      const mark = await pointer(display, r.x, r.y, r.end)
       if (ticket !== this.ticket || this.captureID !== r.frame) { mark.destroy(); return }
       this.marker = mark
       mark.showInactive()
