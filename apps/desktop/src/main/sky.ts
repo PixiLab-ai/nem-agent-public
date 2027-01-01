@@ -1,4 +1,4 @@
-import { app, BrowserWindow, desktopCapturer, dialog, globalShortcut, screen, type Display, type NativeImage } from 'electron'
+import { BrowserWindow, desktopCapturer, dialog, globalShortcut, screen, type Display, type NativeImage } from 'electron'
 import type { Nemd } from './nemd'
 import type { T } from '../shared/i18n'
 
@@ -210,20 +210,19 @@ export class SkyShare {
       // Offer live observation once, on the last native consent dialog.
       // Neither the page nor the server can preselect it.
       const liveChoice = call && !task ? { checkboxLabel: this.t('sky.watch'), checkboxChecked: false } : {}
-      // Extra inputs are available only in the unpackaged Linux trial.
-      // No bundled desktop, task goal or server flag can opt the owner in.
-      const trial = task && process.platform === 'linux' && !app.isPackaged
+      // canControl() checked X11 above. Each task offers the same opt-in in packaged and local builds.
+      const offerGestures = task && process.platform === 'linux'
       let extra = false
       let index = 0
       if (!offer || displays.length !== 1) {
         const { response, checkboxChecked } = await dialog.showMessageBox(win, {
           ...picker, ...(!offer ? liveChoice : {}), buttons: [cancel, ...choices],
-          ...(trial ? { checkboxLabel: this.t('sky.extra'), checkboxChecked: false } : {}),
+          ...(offerGestures ? { checkboxLabel: this.t('sky.extra'), checkboxChecked: false } : {}),
         })
         if (this.ticket !== ticket) return
         index = response - 1
         if (!displays[index] || !win.isVisible()) { this.stop(); return }
-        extra = trial && checkboxChecked === true
+        extra = offerGestures && checkboxChecked === true
         this.watch = !task && !offer && call && checkboxChecked === true
       }
       // A missed checkbox used to look like a companion refusing to click.

@@ -100,14 +100,19 @@ test('a task requires the exact native prompt and never also enables live sample
   assert.equal(calls.some(([type]) => type === 'capture'), false)
 })
 
-test('a task cannot add gestures without a local Linux trial opt-in', async () => {
-  for (const [platform, allow, packaged] of [['linux', false, false], ['linux', true, true], ['win32', true, false], ['darwin', true, false], ['linux', true, false]]) {
+test('X11 tasks offer the same optional gestures in packaged and local builds', async () => {
+  for (const [platform, allow, packaged] of [
+    ['linux', false, false], ['linux', true, false], ['linux', false, true], ['linux', true, true],
+    ['win32', true, false], ['darwin', true, false], ['win32', true, true], ['darwin', true, true],
+  ]) {
     const { share, calls, windows, open } = fixture(1, platform, false, false, allow, packaged)
     try {
       await open(false, 'task')
-      const available = platform === 'linux' && allow && !packaged
+      const available = platform === 'linux' && allow
       assert.equal(calls[0][1].gestures.drag, available)
       assert.equal(calls[0][1].gestures.right_click, available)
+      assert.equal(calls[0][1].gestures.find, available)
+      assert.equal(calls[0][1].gestures.type_search, available)
       const msg = { ticket: 'grant', task_id: 'episode', x: .3, y: .4 }
       await share.handle({ ...msg, id: 1, type: 'start_task', goal: 'Move the slider' })
       await share.handle({ ...msg, id: 2, type: 'capture', prepare: true })
@@ -125,7 +130,7 @@ test('a task cannot add gestures without a local Linux trial opt-in', async () =
 })
 
 test('search previews the exact locally confirmed literal and never presses Enter', async t => {
-  const { share, calls, windows, open } = fixture(1, 'linux', false, false, true)
+  const { share, calls, windows, open } = fixture(1, 'linux', false, false, true, true)
   t.after(() => share.stop())
   await open(false, 'task')
   assert.equal(calls[0][1].gestures.type_search, true)
