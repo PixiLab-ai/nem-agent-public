@@ -10,6 +10,9 @@ a small background service that keeps them close while you're there.
   small things, hops, takes a tap, shows when they're writing, and opens its card on a right-click.
   Drag it anywhere; it stays where you drop it.
 - **Notifications** for their messages while the window is in the background.
+- **NemSky** lets your companion point things out on a screen you choose. Ask for a hint
+  or use **Do it for me** to approve a short task on a supported desktop. Press **Esc**
+  to stop. See [screen sharing and controls](SECURITY.md#how-the-app-handles-your-account).
 - **Their desktop as a folder** (if you choose one in the app's settings): their Nemini desktop,
   downloaded into an empty folder on your computer and kept in step both ways. For now it's mostly
   an easier way to give them files and to read theirs; later, they'll be able to do more with it
@@ -21,7 +24,7 @@ a small background service that keeps them close while you're there.
 ## Install
 
 Download the latest release for your system from the
-[Releases page](https://github.com/PixiLab-ai/nem-agent-public/releases/latest):
+[Releases page](https://github.com/PixiLab-ai/nem-agent-public/releases):
 
 | System | File | Notes |
 |---|---|---|

@@ -58,7 +58,18 @@ their own.
   during the preview to cancel, or press Escape to end sharing. Speaking again can cancel
   a pending preview during a call. Nemini checks the target before input and requests
   a fresh screen image afterwards to check the outcome. Recognition can be wrong.
-  Choose **Point only** to keep input off. NemSky cannot type.
+  Choose **Point only** to keep input off. **Guide me** and **Play together** can show a
+  pointer or trace a drag on your display. You control the mouse in both modes.
+- **Do it for me** asks you to confirm the display and one goal in the desktop app.
+  Your companion can then click and scroll for up to five actions or 30 seconds,
+  whichever comes first. The app previews each action and sends a fresh image to
+  check the result. Move your mouse during a preview to cancel the action. Press
+  **Esc** or use **Stop** to end the task. Screen recognition can make mistakes.
+- **Extra controls on Linux with X11** start off for each task. If you enable them,
+  your companion can also right-click, drag, open Find and enter a short search phrase
+  you enclosed in double quotes in the approved goal. The app previews the phrase
+  and checks that the active field is an empty search box using the desktop's
+  accessibility service. It never uses the clipboard or presses Enter.
 - **Peek** (off by default; the app's settings). It reads which app is in front, how long it stays
   there and whether it's full screen — never a window's title, a web address, a file name, the
   screen, the clipboard or what you type. On your computer the app turns that into a kind of thing

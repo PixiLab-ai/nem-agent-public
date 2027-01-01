@@ -2,6 +2,18 @@
 
 All notable changes to the Nemini desktop app. Versions follow [semver](https://semver.org).
 
+## 0.1.0-alpha.9 — 2027-01-01
+
+- **NemSky v0.2.** Stuck on a puzzle? Choose **Play together** to ask for a hint.
+  **Guide me** and **Play together** can show you where to click or drag. You make the move.
+- **Do it for me.** On a paired desktop, choose a display and confirm one goal, like
+  “Turn on French subtitles.” Your companion previews each step and checks the result.
+  Move your mouse during a preview to cancel the action, or press **Esc** to stop the task.
+- **Extra controls on Linux with X11.** You can also allow right clicks, dragging, Find
+  and a short search phrase you put in double quotes. These controls start off for each task.
+- **Hatchery pets.** Linked pets bring their hats and shiny colors to your desktop.
+  Tap a 2D pet to see a trick they learned, or catch them napping when they're sleepy.
+
 ## 0.1.0-alpha.8 — 2026-12-16
 
 - **NemSky (ALPHA).** Share a screen in a voice call or text chat. Your companion can point
