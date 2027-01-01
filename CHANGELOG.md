@@ -2,6 +2,12 @@
 
 All notable changes to the Nemini desktop app. Versions follow [semver](https://semver.org).
 
+## 0.1.0-alpha.10 — 2027-01-01
+
+- **Keep your place in chat.** Opening the changelog from notifications now opens it
+  in your browser. Your conversation and unsent message stay in the app. Other public
+  Nemini pages, including pricing and privacy, open in your browser too.
+
 ## 0.1.0-alpha.9 — 2027-01-01
 
 - **NemSky v0.2.** Stuck on a puzzle? Choose **Play together** to ask for a hint.

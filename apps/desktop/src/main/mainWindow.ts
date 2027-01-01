@@ -6,10 +6,9 @@
 // Model calls work exactly as on the web: the same API, and the server picks the human's own
 // provider key or Nemini's lanes.
 //
-// It runs locked down: sandboxed, isolated, no Node, no preload, no <webview>. The page stays on
-// the Nemini origin; every new window and every way off the site opens in the human's own
-// browser — that's also where the parts that need a browser session live (keys, billing, the
-// danger zone). Mic and notifications are granted to the Nemini origin only.
+// The sandboxed, isolated window has no Node, preload or <webview>. It stays on app routes.
+// Website links and new windows open in the human's browser, where their web session lives.
+// Mic and notifications are granted to the Nemini origin only.
 import { present } from './inactive'
 import { BrowserWindow, screen, type Session, session, shell } from 'electron'
 import { originOf, sameSite } from './origin'
@@ -67,6 +66,12 @@ export function reloadSite(win: BrowserWindow) {
 /** The chat socket is ws(s)://; for "is it the site" it's the same host as http(s)://. */
 function asHttp(url: string): string {
   return url.replace(/^ws(s?):/i, 'http$1:')
+}
+
+// The website shares our origin. Its public pages have no chat controls.
+// /login is also used by the app layout to recheck the paired key after a 401.
+function appPage(url: string, base: string): boolean {
+  return sameSite(url, base) && /^\/(?:l\/[^/]+\/)?(?:me(?:\/|$)|login\/?$)/.test(new URL(url).pathname)
 }
 
 /**
@@ -161,11 +166,9 @@ export function createMainWindow(o: MainWindowOptions): BrowserWindow {
     win.on('closed', () => keep.cancel())
   }
 
-  // The page stays on the Nemini site; when the page itself would leave it (outside links, Stripe
-  // checkout), the human's own browser opens instead. Only the page: iframes (captchas, payment
-  // fields) load and redirect inside themselves as they do on the web — steering those breaks
-  // them. Every new window opens in the browser too, the site's own included: that's how the web
-  // app sends the human to the parts that need a browser session (openOnWebsite).
+  // The window used to accept the entire site, including the tray's changelog link.
+  // Only steer the top-level page. Embedded frames keep their own redirects.
+  // openOnWebsite uses a new window for paths that require a browser session.
   const external = (url: string, how: string) => {
     if (!/^https?:\/\//i.test(url) && !/^mailto:/i.test(url)) return
     let where = 'mailto'
@@ -196,7 +199,7 @@ export function createMainWindow(o: MainWindowOptions): BrowserWindow {
       return
     }
     if (appLink(e.url)) { e.preventDefault(); return }
-    if (e.isMainFrame && !sameSite(e.url, o.base)) { e.preventDefault(); external(e.url, 'navigate') }
+    if (e.isMainFrame && !appPage(e.url, o.base)) { e.preventDefault(); external(e.url, 'navigate') }
   })
   // Ctrl+, (Cmd+, on macOS): the app's settings, as in other desktop apps
   win.webContents.on('before-input-event', (e, input) => {
@@ -211,7 +214,7 @@ export function createMainWindow(o: MainWindowOptions): BrowserWindow {
     }
   })
   win.webContents.on('will-redirect', (e) => {
-    if (e.isMainFrame && !sameSite(e.url, o.base)) { e.preventDefault(); external(e.url, 'redirect') }
+    if (e.isMainFrame && !appPage(e.url, o.base)) { e.preventDefault(); external(e.url, 'redirect') }
   })
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (!appLink(url)) external(url, 'new window')
@@ -261,12 +264,28 @@ export function createMainWindow(o: MainWindowOptions): BrowserWindow {
       .then(() => { if (failed) askAgain() })
       .catch(() => { /* the bundled page is missing: the window stays as it was before this existed */ })
   })
+  // Router links can change the path with pushState or replaceState, which
+  // skip will-navigate. Return to the app view that was open before the link.
+  let lastApp = home
+  const checkPage = (url: string) => {
+    if (!sameSite(url, o.base)) return
+    if (appPage(url, o.base)) { lastApp = url; return }
+    external(url, 'history')
+    const history = win.webContents.navigationHistory
+    const index = history.getActiveIndex()
+    if (index > 0 && history.getEntryAtIndex(index - 1)?.url === lastApp) history.goBack()
+    else load(lastApp)
+  }
+  win.webContents.on('did-navigate-in-page', (_e, url, isMainFrame) => {
+    if (isMainFrame) checkPage(url)
+  })
   win.webContents.on('did-navigate', (_e, url) => {
     if (!/^https?:/i.test(url)) return
     // the site loaded: the error page is behind us
     failed = false
     wanted = home
     stopProbe()
+    checkPage(url)
   })
   win.on('closed', stopProbe)
   reloaders.set(win, () => { if (failed) retry(); else win.webContents.reload() })

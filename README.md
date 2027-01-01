@@ -42,8 +42,10 @@ The app checks for a new release when it starts and every few hours, downloads i
 background, and installs it when you quit — or right away with **Restart and install** in the
 settings (**Restart to update** in the tray menu).
 
-Closing the window doesn't quit: Nemini keeps running in the background with the pet and
-notifications. To quit, use **Quit Nemini** in the settings (or the tray menu). The Debian package asks for your password to install an update. What changed in each
+The changelog and other public website links open in your browser so you can keep your place in chat.
+Closing the window keeps Nemini running in the background with the pet and notifications.
+To quit, use **Quit Nemini** in Settings or the tray menu, or press **Ctrl+Q** (**⌘Q** on macOS).
+The Debian package asks for your password to install an update. What changed in each
 version: [CHANGELOG.md](CHANGELOG.md).
 
 ## Signing in
