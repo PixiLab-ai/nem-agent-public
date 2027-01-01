@@ -53,8 +53,9 @@ their own.
   goes quiet. Stop sharing to end live vision. You choose separately whether to allow
   clicks and scrolling.
 - **Click and scroll** is optional on Windows, macOS and Linux with X11. Choosing it in
-  the picker authorizes requested navigation until sharing stops. A request can send one
-  left click or short scroll automatically after a one-second preview. Move the mouse
+  the picker authorizes requested navigation until sharing stops. One request can include
+  several clicks and scrolls. A request to reach a section may scroll more than once.
+  Each left click or short scroll has its own one-second preview. Move the mouse
   during the preview to cancel, or press Escape to end sharing. Speaking again can cancel
   a pending preview during a call. Nemini checks the target before input and requests
   a fresh screen image afterwards to check the outcome. Recognition can be wrong.
